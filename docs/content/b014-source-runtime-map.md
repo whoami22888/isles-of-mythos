@@ -327,6 +327,8 @@ None of the four B-014 values matches a current `WorldEventType`. They are not s
 ### Other trigger/consumer findings
 
 - All 150 `trigger.needs_item` values are null, so no item-gated scenario is currently defined.
+- `trigger.weather` uses 10 values: `calm`, `clear`, `dry`, `dry_wind`, `hail`, `night`, `rain`, `storm`, `wind`, `windy`. Current main code search found no `WeatherType`/weather-state enum or B-014 weather consumer; the exact allowed-value contract is unverified.
+- `effects.next_event` uses 8 values: `echo_chamber_clue`, `hidden_cache_found`, `inlet_scouting`, `ledger_name_search`, `ledger_witness`, `rescue_contact`, `rock_shelf_clue`, `wreck_survivor_signal`. None matches one of the 150 scenario IDs, and current main code search found no `next_event`/`nextEvent` consumer. These are unregistered follow-up keys, not verified scenario links.
 - Searches of the current main branch found no reference to `b014-scenario-library`, `history_note` as a scenario loader contract, or a B-014 runtime consumer.
 - The scenario JSON remains a standalone content artifact. Its structure is not proof of runtime acceptance.
 
@@ -336,7 +338,8 @@ None of the four B-014 values matches a current `WorldEventType`. They are not s
 2. Content owner approves an item-ID policy: canonical resource IDs, a separate item catalogue, or explicit removal of unsupported reward keys.
 3. Research owner supplies a canonical unlock registry or all current unlock placeholders are removed.
 4. Encounter owner defines a local encounter spawn namespace or all unsupported spawn values remain null.
-5. Embed approved per-scenario source URLs in `history_note`; resolve the 14 source-needed rows before historical claims are treated as verified.
-6. Revalidate JSON schema, uniqueness, probability totals and exact final content-branch SHA after any edits.
+5. Runtime owner defines the allowed `trigger.weather` values and the `next_event` follow-up graph; reject unknown values and unresolved links.
+6. Embed approved per-scenario source URLs in `history_note`; resolve the 14 source-needed rows before historical claims are treated as verified.
+7. Revalidate JSON schema, uniqueness, probability totals and exact final content-branch SHA after any edits.
 
 **Disposition:** CONTENT QA / SOURCE MAP PREPARED. Not runtime-ready, not a PR, not integrated, and not a merge recommendation.
