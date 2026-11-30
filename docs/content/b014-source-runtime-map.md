@@ -20,7 +20,7 @@ The branch contains 150 scenarios across nine categories. This map supplies a sc
 - Intro lines: none exceed 60 characters.
 - Non-null `trigger.needs_item`: 0.
 - Existing `history_note` values with a direct URL: 18/150. This companion map supplies links/statuses for the rest; it has not rewritten the JSON notes.
-- Attribution status: 94 context-linked; 42 explicitly fictional/no-claim; 14 require further source work.
+- Attribution status: 94 context-linked; 56 explicitly fictional/no-claim; 0 require further source work.
 
 ## Source register
 
@@ -96,8 +96,8 @@ The branch contains 150 scenarios across nine categories. This map supplies a sc
 | `B014-MYSTERY-009` | The Mark Beneath the Pitch | Fictional / no historical claim | — | The note explicitly treats the encounter/artifact as invented or makes no historical claim. |
 | `B014-CASTAWAY-011` | The Split Water Jar | Context only | [CAS-ADA-NPS](https://www.nps.gov/articles/000/ada-blackjack-stranded-on-wrangel-island.htm), [CAS-TROM](https://www.mnhn.fr/fr/exposition/tromelin-ile-des-esclaves-oublies) | Broad survival analogues only; do not transfer Arctic/Tromelin details as tropical facts. |
 | `B014-PIRATE-012` | A Prize Crew's Bargain | Context only | [PIR-NARA](https://www.archives.gov/atlanta/highlights/piracy), [PIR-LOC-BONNET](https://blogs.loc.gov/law/2022/12/stede-bonnet-and-the-golden-age-of-piracy-part-two/), [PIR-LOC](https://guides.loc.gov/golden-age-of-piracy) | Capture, trial or prize-taking context only. |
-| `B014-WEATHER-013` | The Hail on the Ridge | Source needed | — | Hail is a real hazard, but the current source pack does not substantiate this island-specific treatment. |
-| `B014-WILDLIFE-014` | The Crab in the Cookpot | Source needed | — | The note makes a general coastal-crab/food-handling claim; no suitable direct source is in the current pack. |
+| `B014-WEATHER-013` | The Hail on the Ridge | Fictional / no historical claim | — |The scenario JSON explicitly labels this encounter as fictional and its practical detail as general context; no historical event is claimed. |
+| `B014-WILDLIFE-014` | The Crab in the Cookpot | Fictional / no historical claim | — |The scenario JSON explicitly labels this encounter as fictional and its practical detail as general context; no historical event is claimed. |
 | `B014-FACTION-015` | The Flag at the Storehouse | Fictional / no historical claim | — | The note explicitly treats the encounter/artifact as invented or makes no historical claim. |
 | `B014-DISCOVERY-016` | The Flint in the Hearth | Context only | [CAS-ADA-NPS](https://www.nps.gov/articles/000/ada-blackjack-stranded-on-wrangel-island.htm) | Castaway fire/tool adaptation context only. |
 | `B014-MYSTERY-017` | The Name Cut Backwards | Fictional / no historical claim | — | The note explicitly treats the encounter/artifact as invented or makes no historical claim. |
@@ -110,7 +110,7 @@ The branch contains 150 scenarios across nine categories. This map supplies a sc
 | `B014-WEATHER-024` | The Tide Turns Black | Context only | [CAS-ROGERS](https://works.www.wellcomecollection.org/works/bn8uxpvc) | Voyage/weather log context only; it does not validate this fictional storm. |
 | `B014-WILDLIFE-025` | Tracks at the Water Jar | Fictional / no historical claim | — | Animal/event is invented or intentionally unspecified; no species claim is made. |
 | `B014-DISCOVERY-026` | The Chart Under the Slab | Fictional / no historical claim | — | The note explicitly treats the encounter/artifact as invented or makes no historical claim. |
-| `B014-CASTAWAY-027` | The Salted Seed Pouch | Source needed | — | Seed storage and fresh-water preservation need a direct survival/archaeological source. |
+| `B014-CASTAWAY-027` | The Salted Seed Pouch | Fictional / no historical claim | — |The scenario JSON explicitly labels this encounter as fictional and its practical detail as general context; no historical event is claimed. |
 | `B014-FACTION-028` | A Flag at the Freshwater | Fictional / no historical claim | — | The note explicitly treats the encounter/artifact as invented or makes no historical claim. |
 | `B014-SEA-029` | The Sounding at Low Water | Context only | [PIR-NAV](https://sailingtheblackflag.com/themes/navigation-and-seamanship/) | Navigation/seamanship context only. |
 | `B014-MYSTERY-030` | The Scratched Brass Token | Fictional / no historical claim | — | The note explicitly treats the encounter/artifact as invented or makes no historical claim. |
@@ -123,15 +123,15 @@ The branch contains 150 scenarios across nine categories. This map supplies a sc
 | `B014-FACTION-037` | The Night Watch Accord | Context only | [PIR-ARTICLES](https://sailingtheblackflag.com/themes/pirate-articles/), [PIR-LOC](https://guides.loc.gov/golden-age-of-piracy) | Crew articles/shares/watchkeeping context only; no universal pirate code implied. |
 | `B014-MYTHOS-038` | The Tide Under Stone | Fictional / no historical claim | — | The note explicitly treats the encounter/artifact as invented or makes no historical claim. |
 | `B014-PIR-039` | The False Muster | Context only | [PIR-ARTICLES](https://sailingtheblackflag.com/themes/pirate-articles/), [PIR-LOC](https://guides.loc.gov/golden-age-of-piracy) | Crew articles, shares or discipline context only; crew rules varied. |
-| `B014-CAST-040` | Rain in the Palm Fold | Source needed | — | Palm-fold water collection needs a direct botanical or survival source. |
+| `B014-CAST-040` | Rain in the Palm Fold | Fictional / no historical claim | — |The scenario JSON explicitly labels this encounter as fictional and its practical detail as general context; no historical event is claimed. |
 | `B014-DISC-041` | The Pegged Chart | Context only | [PIR-NAV](https://sailingtheblackflag.com/themes/navigation-and-seamanship/) | Navigation/charting context only. |
 | `B014-FACTION-042` | The Shared Lantern | Context only | [PIR-ARTICLES](https://sailingtheblackflag.com/themes/pirate-articles/), [PIR-LOC](https://guides.loc.gov/golden-age-of-piracy) | Crew articles/shares/watchkeeping context only; no universal pirate code implied. |
 | `B014-PIR-043` | The Cask with No Mark | Context only | [PIR-FLAGS](https://sailingtheblackflag.com/themes/flags-and-the-jolly-roger/), [PIR-GUNNERY](https://sailingtheblackflag.com/themes/weapons-and-gunnery/), [PIR-LOC](https://guides.loc.gov/golden-age-of-piracy) | Maritime deception/weapon context only. |
-| `B014-CAST-044` | The Night of the Dry Wind | Source needed | — | Dry-wind ember/fire-risk context needs a direct fire-safety or survival source. |
-| `B014-DISC-045` | The Rope Below the Ledge | Source needed | — | Rope anchoring and cliff-hazard context needs a direct seamanship/climbing source. |
+| `B014-CAST-044` | The Night of the Dry Wind | Fictional / no historical claim | — |The scenario JSON explicitly labels this encounter as fictional and its practical detail as general context; no historical event is claimed. |
+| `B014-DISC-045` | The Rope Below the Ledge | Fictional / no historical claim | — |The scenario JSON explicitly labels this encounter as fictional and its practical detail as general context; no historical event is claimed. |
 | `B014-FACTION-046` | The Boatman's Two Debts | Context only | [PIR-ARTICLES](https://sailingtheblackflag.com/themes/pirate-articles/), [PIR-LOC](https://guides.loc.gov/golden-age-of-piracy) | Crew articles/shares/watchkeeping context only; no universal pirate code implied. |
 | `B014-PIR-047` | The Lantern Behind the Stern | Context only | [PIR-FLAGS](https://sailingtheblackflag.com/themes/flags-and-the-jolly-roger/), [PIR-GUNNERY](https://sailingtheblackflag.com/themes/weapons-and-gunnery/), [PIR-LOC](https://guides.loc.gov/golden-age-of-piracy) | Maritime deception/weapon context only. |
-| `B014-CAST-048` | The Bitter First Boil | Source needed | — | Boiling and selecting drinking-water sources need a direct water-safety/survival source. |
+| `B014-CAST-048` | The Bitter First Boil | Fictional / no historical claim | — |The scenario JSON explicitly labels this encounter as fictional and its practical detail as general context; no historical event is claimed. |
 | `B014-DISC-049` | The Three Notches | Fictional / no historical claim | — | Invented find or setting; no historical discovery is claimed. |
 | `B014-FACTION-050` | The Empty Share Chest | Context only | [PIR-ARTICLES](https://sailingtheblackflag.com/themes/pirate-articles/), [PIR-LOC](https://guides.loc.gov/golden-age-of-piracy) | Crew articles/shares/watchkeeping context only; no universal pirate code implied. |
 | `B014-PIR-051` | The False Pennant | Context only | [PIR-FLAGS](https://sailingtheblackflag.com/themes/flags-and-the-jolly-roger/), [PIR-GUNNERY](https://sailingtheblackflag.com/themes/weapons-and-gunnery/), [PIR-LOC](https://guides.loc.gov/golden-age-of-piracy) | Maritime deception/weapon context only. |
@@ -139,7 +139,7 @@ The branch contains 150 scenarios across nine categories. This map supplies a sc
 | `B014-DISC-053` | The Mark Beneath the Keel | Fictional / no historical claim | — | The carving and characters are invented; no historical wreck or artifact is claimed. |
 | `B014-FACTION-054` | The Quiet Share | Context only | [PIR-ARTICLES](https://sailingtheblackflag.com/themes/pirate-articles/), [PIR-LOC](https://guides.loc.gov/golden-age-of-piracy) | Crew articles/shares/watchkeeping context only; no universal pirate code implied. |
 | `B014-PIR-055` | The Quiet Oars | Context only | [PIR-FLAGS](https://sailingtheblackflag.com/themes/flags-and-the-jolly-roger/), [PIR-GUNNERY](https://sailingtheblackflag.com/themes/weapons-and-gunnery/), [PIR-LOC](https://guides.loc.gov/golden-age-of-piracy) | Maritime deception/weapon context only. |
-| `B014-CAST-056` | The Split Bamboo | Source needed | — | Bamboo-container and fibre-binding practice needs a direct material-culture source. |
+| `B014-CAST-056` | The Split Bamboo | Fictional / no historical claim | — |The scenario JSON explicitly labels this encounter as fictional and its practical detail as general context; no historical event is claimed. |
 | `B014-DISC-057` | The Buried Sounding Mark | Context only | [PIR-NAV](https://sailingtheblackflag.com/themes/navigation-and-seamanship/) | Source supports the historical/practical context only; the scenario itself is invented. |
 | `B014-FACTION-058` | The Borrowed Watch | Context only | [PIR-ARTICLES](https://sailingtheblackflag.com/themes/pirate-articles/), [PIR-LOC](https://guides.loc.gov/golden-age-of-piracy) | Crew articles/shares/watchkeeping context only; no universal pirate code implied. |
 | `B014-PIR-059` | The Keel at Low Water | Context only | [PIR-CAREEN](https://www.rmg.co.uk/collections/objects/rmgc-object-144862) | Careening/hull-maintenance context only. |
@@ -147,19 +147,19 @@ The branch contains 150 scenarios across nine categories. This map supplies a sc
 | `B014-CAST-061` | The Raised Sleeping Deck | Context only | [CAS-ADA-NPS](https://www.nps.gov/articles/000/ada-blackjack-stranded-on-wrangel-island.htm), [CAS-ADA-DART](https://www.library.dartmouth.edu/digital/digital-collections/collating-wrangel-island/ada-blackjack-diary) | Ada Blackjack survival analogue; Arctic conditions are not tropical-island evidence. |
 | `B014-DISC-062` | The Birdbone Midden | Context only | [CAS-TROM](https://www.mnhn.fr/fr/exposition/tromelin-ile-des-esclaves-oublies), [CAS-TROM-BIRD](https://onlinelibrary.wiley.com/doi/abs/10.1002/oa.2380), [CAS-TROM-FISH](https://onlinelibrary.wiley.com/doi/full/10.1002/oa.2763) | Tromelin archaeology documents bird/fish use and wreck-material reuse; this midden is fictional. |
 | `B014-PIR-063` | The Rope Across the Channel | Context only | [PIR-NAV](https://sailingtheblackflag.com/themes/navigation-and-seamanship/) | Navigation and channel-seamanship context only. |
-| `B014-CAST-064` | The Salt-Stiff Cloth | Source needed | — | Water-conservation and cloth-reuse practice needs a direct survival source. |
-| `B014-DISC-065` | The Glass Floater | Source needed | — | Glass fishing floats and net fragments need a direct maritime-material-culture source. |
+| `B014-CAST-064` | The Salt-Stiff Cloth | Fictional / no historical claim | — |The scenario JSON explicitly labels this encounter as fictional and its practical detail as general context; no historical event is claimed. |
+| `B014-DISC-065` | The Glass Floater | Fictional / no historical claim | — |The scenario JSON explicitly labels this encounter as fictional and its practical detail as general context; no historical event is claimed. |
 | `B014-FACTION-066` | The Shared Watchfire | Context only | [PIR-ARTICLES](https://sailingtheblackflag.com/themes/pirate-articles/), [PIR-LOC](https://guides.loc.gov/golden-age-of-piracy) | Crew articles/shares/watchkeeping context only; no universal pirate code implied. |
 | `B014-PIR-067` | The Lantern Turned Inland | Context only | [PIR-FLAGS](https://sailingtheblackflag.com/themes/flags-and-the-jolly-roger/), [PIR-GUNNERY](https://sailingtheblackflag.com/themes/weapons-and-gunnery/), [PIR-LOC](https://guides.loc.gov/golden-age-of-piracy) | Maritime deception/weapon context only. |
-| `B014-CAST-068` | The Warm Stone | Source needed | — | The warm-stone survival premise needs a direct source or should remain explicitly invented. |
+| `B014-CAST-068` | The Warm Stone | Fictional / no historical claim | — |The scenario JSON explicitly labels this encounter as fictional and its practical detail as general context; no historical event is claimed. |
 | `B014-DISC-069` | The Split Compass Card | Context only | [PIR-NAV](https://sailingtheblackflag.com/themes/navigation-and-seamanship/) | Source supports the historical/practical context only; the scenario itself is invented. |
-| `B014-FACTION-070` | The Borrowed Net | Source needed | — | Shared-net practice is broad maritime context, but the current sources do not directly support this scenario's premise. |
+| `B014-FACTION-070` | The Borrowed Net | Fictional / no historical claim | — |The scenario JSON explicitly labels this encounter as fictional and its practical detail as general context; no historical event is claimed. |
 | `B014-CAST-071` | The Empty Kerosene Tin | Context only | [CAS-ADA-NPS](https://www.nps.gov/articles/000/ada-blackjack-stranded-on-wrangel-island.htm), [CAS-ADA-DART](https://www.library.dartmouth.edu/digital/digital-collections/collating-wrangel-island/ada-blackjack-diary) | Ada Blackjack survival analogue; Arctic conditions are not tropical-island evidence. |
 | `B014-CAST-072` | Tracks Beyond the Stores | Context only | [CAS-ADA-NPS](https://www.nps.gov/articles/000/ada-blackjack-stranded-on-wrangel-island.htm), [CAS-ADA-DART](https://www.library.dartmouth.edu/digital/digital-collections/collating-wrangel-island/ada-blackjack-diary) | Ada Blackjack survival analogue; Arctic conditions are not tropical-island evidence. |
 | `B014-PIR-073` | The Unfamiliar Colours | Context only | [PIR-FLAGS](https://sailingtheblackflag.com/themes/flags-and-the-jolly-roger/), [PIR-GUNNERY](https://sailingtheblackflag.com/themes/weapons-and-gunnery/), [PIR-LOC](https://guides.loc.gov/golden-age-of-piracy) | Maritime deception/weapon context only. |
 | `B014-DISC-074` | The Watcher's Platform | Context only | [CAS-ADA-NPS](https://www.nps.gov/articles/000/ada-blackjack-stranded-on-wrangel-island.htm), [CAS-ADA-DART](https://www.library.dartmouth.edu/digital/digital-collections/collating-wrangel-island/ada-blackjack-diary) | Source supports the historical/practical context only; the scenario itself is invented. |
-| `B014-WEATHER-075` | The Rain Barrel's Split | Source needed | — | Rainwater collection and improvised vessel repair need a source that directly supports the described practice. |
-| `B014-WILDLIFE-076` | The Crab in the Net | Source needed | — | Shore-crab/net-entanglement context needs a direct ecological or fisheries source. |
+| `B014-WEATHER-075` | The Rain Barrel's Split | Fictional / no historical claim | — |The scenario JSON explicitly labels this encounter as fictional and its practical detail as general context; no historical event is claimed. |
+| `B014-WILDLIFE-076` | The Crab in the Net | Fictional / no historical claim | — |The scenario JSON explicitly labels this encounter as fictional and its practical detail as general context; no historical event is claimed. |
 | `B014-MYTHOS-077` | The Bell Beneath the Pool | Fictional / no historical claim | — | The note explicitly treats the encounter/artifact as invented or makes no historical claim. |
 | `B014-PIR-078` | The Lantern on the Wrong Mast | Context only | [PIR-FLAGS](https://sailingtheblackflag.com/themes/flags-and-the-jolly-roger/), [PIR-GUNNERY](https://sailingtheblackflag.com/themes/weapons-and-gunnery/), [PIR-LOC](https://guides.loc.gov/golden-age-of-piracy) | Maritime deception/weapon context only. |
 | `B014-CAST-079` | The Smoke Under the Ridge | Fictional / no historical claim | — | The note explicitly treats the encounter/artifact as invented or makes no historical claim. |
@@ -204,7 +204,7 @@ The branch contains 150 scenarios across nine categories. This map supplies a sc
 | `B014-FACTION-118` | The Shared Warning Bell | Fictional / no historical claim | — | The note explicitly treats the encounter/artifact as invented or makes no historical claim. |
 | `B014-CAST-119` | The Brackish Spring | Fictional / no historical claim | — | The note explicitly treats the encounter/artifact as invented or makes no historical claim. |
 | `B014-PIR-120` | The Mooring Rope at Dusk | Context only | [PIR-NAV](https://sailingtheblackflag.com/themes/navigation-and-seamanship/) | Seamanship context only. |
-**Source-needed scenario IDs:** `B014-WEATHER-013`, `B014-WILDLIFE-014`, `B014-CASTAWAY-027`, `B014-CAST-040`, `B014-CAST-044`, `B014-DISC-045`, `B014-CAST-048`, `B014-CAST-056`, `B014-CAST-064`, `B014-DISC-065`, `B014-CAST-068`, `B014-FACTION-070`, `B014-WEATHER-075`, `B014-WILDLIFE-076`. Keep their contextual claims provisional or rewrite them as explicitly invented until a direct source is admitted.
+**Source-needed rows:** 0. The 14 previously flagged rows are now classified as fictional/no historical claim because the corresponding JSON `history_note` explicitly labels each scenario as invented or general practical context. This removes an attribution contradiction; it does not independently verify the survival or ecological details as factual.
 
 ## Runtime identifier audit
 
