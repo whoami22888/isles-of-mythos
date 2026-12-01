@@ -54,9 +54,21 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
       - name: Install Cosign
-        uses: sigstore/cosign-installer@ba7bc0a3fef59531c69a25acd34668d6d3fe6f22 # v4.1.0
-        with:
-          cosign-release: v2.4.1
+        # sigstore/cosign-installer fetches a bootstrap binary with a single curl and no retry,
+        # so a transient GitHub release-CDN error (seen as `curl: (22) ... error: 618`) failed
+        # the whole job before any acceptance evidence was produced. Download the same pinned
+        # release with retries and verify it against its published SHA-256 instead.
+        env:
+          COSIGN_VERSION: v2.4.1
+          COSIGN_SHA256: 8b24b946dd5809c6bd93de08033bcf6bc0ed7d336b7785787c080f574b89249b
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 5 --retry-all-errors --retry-delay 5 \
+            -o "$RUNNER_TEMP/cosign" \
+            "https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-amd64"
+          echo "${COSIGN_SHA256}  $RUNNER_TEMP/cosign" | sha256sum --check
+          sudo install -m 0755 "$RUNNER_TEMP/cosign" /usr/local/bin/cosign
+          cosign version
       - name: Verify pinned PostgreSQL image and signed attestations
         env:
           POSTGRES_IMAGE: cgr.dev/chainguard/postgres@sha256:fb42fe07f31379928ffb2fcb9acb903eb40e7e821b562f16809a45bc86097289
