@@ -312,7 +312,7 @@ The previous JSON blob `f347ced0fd58917d1f85c97cf8368af8a5a06a2b` emitted 44 dis
 - `wreck_search`
 - `wreck_timber_cache`
 
-No authoritative scenario/research-skill unlock catalogue was found in the current main code search. The B-014 Notion directive explicitly says to omit `unlock` until an authoritative research-skill ID exists. Treat all 44 values as **unapproved content placeholders**; set them to null/omit them before runtime integration unless the system owner supplies a canonical registry and exact contract.
+No authoritative scenario/research-skill unlock catalogue was found in the current main code search. The B-014 Notion directive explicitly says to omit `unlock` until an authoritative research-skill ID exists. The current JSON has no non-null unlock values; the 44 names above are historical, removed placeholders only. Do not reintroduce them unless the system owner supplies a canonical registry and exact contract.
 
 ### Spawns
 
