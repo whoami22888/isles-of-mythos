@@ -6,11 +6,13 @@
 **Main base SHA:** `36ae616b7bcd3161e4028da134f26247c9e5e32b`  
 **Content branch:** `content/b014-scenario-library-20261130`  
 **Content branch HEAD before this document:** `e7be352e9888afbd921749a7019bbe493ead59a6`  
-**Scenario JSON blob:** `f347ced0fd58917d1f85c97cf8368af8a5a06a2b`
+**Scenario JSON blob (current after editorial correction):** `f546043e3b062eb9a961204ed3a59d75ab2adba4`
 
 ## Result
 
 **Latest content-contract correction — 2026-12-01:** Starting from branch HEAD `296c9cd328b799ca810471bbd989d7094eeb956b`, all non-null `effects.unlock` placeholders and all unregistered local `effects.spawn` labels were cleared to `null` in the updated scenario JSON blob `013a7b77c189bcbe474602d5f09c5e43c7edc624`. This follows the B-014 Notion requirement to omit unlocks until an authoritative research-skill ID exists and to use only current `WorldEventType` values. No lossy item aliases or invented spawn mappings were applied. The branch remains content-only and unintegrated.
+
+**Latest editorial correction — 2026-12-01:** On JSON commit `2c25261326399ae3f9a627538075ee05fd721937` (blob `f546043e3b062eb9a961204ed3a59d75ab2adba4`), replaced 24 repeated generic outcome lines across `B014-CAST-115`, `B014-PIR-116`, `B014-WEATHER-117` and `B014-FACTION-118` with choice-specific outcomes. Outcome probabilities, effect objects, scenario IDs, source notes and runtime-facing fields were unchanged. Targeted JSON validation passed: 150 unique scenario IDs/titles, 300 choices, 288 two-outcome and 12 three-outcome choices, all probability sums equal 1.0, no intro line exceeds 60 characters, and no non-null unlock or spawn values. No CI or runtime integration was run for this content-only edit.
 
 The branch contains 150 scenarios across nine categories. This map supplies a scenario-by-scenario source trail and separates contextual evidence from fictional invention. It does **not** claim that a cited source documents a scenario, character, choice, item reward or outcome. Source links support only the stated historical, archaeological, seamanship or survival context.
 
