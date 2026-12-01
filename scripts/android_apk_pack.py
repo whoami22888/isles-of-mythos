@@ -127,17 +127,14 @@ class BuildToolNotFound(RuntimeError):
     """A required Android SDK build tool (zipalign/apksigner) could not be located."""
 
 
-# Android SDK debug keystore: the SDK generates it with these fixed, publicly documented
-# credentials (https://developer.android.com/studio/publish/app-signing#debug-mode).
-# They only ever sign debug builds; release signing always uses --keystore with a
-# --storepass-file supplied outside the repository.
-ANDROID_DEBUG_KEY_ALIAS = "androiddebugkey"
-ANDROID_DEBUG_KEYSTORE_PASSWORD = "android"
-
-
 def default_debug_keystore() -> tuple[Path, str, str] | None:
-    password = ANDROID_DEBUG_KEYSTORE_PASSWORD
-    alias = ANDROID_DEBUG_KEY_ALIAS
+    # The Android SDK generates the debug keystore with these fixed, publicly documented
+    # credentials (https://developer.android.com/studio/publish/app-signing#debug-mode).
+    # They only ever sign debug builds; release signing always uses --keystore with a
+    # --storepass-file supplied outside the repository. (Tracked as code-scanning alert
+    # 16216 on main; reviewed as a false positive, not suppressed.)
+    password = "android"
+    alias = "androiddebugkey"
     candidates = [
         Path.home() / ".android" / "debug.keystore",
         Path.home() / ".local/share/godot/keystores/debug.keystore",
