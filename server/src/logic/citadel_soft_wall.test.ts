@@ -6,6 +6,7 @@ import {
   CITADEL_SOFT_WALL_WOOD,
   assertCitadelSoftWall,
   canClearCitadelSoftWall,
+  meetsCitadelSoftWallBadgeGate,
 } from "./citadel_soft_wall.js";
 
 describe("citadel soft wall", () => {
@@ -27,5 +28,14 @@ describe("citadel soft wall", () => {
     }, 0n)).toBe(true);
     expect(canClearCitadelSoftWall({ wood: 0, steel: 0, food: 0 }, 500n)).toBe(true);
     expect(canClearCitadelSoftWall({ wood: 0, steel: 0, food: 0 }, 499n)).toBe(false);
+  });
+
+  it("fails closed for non-integer badge counts instead of throwing RangeError", () => {
+    expect(meetsCitadelSoftWallBadgeGate(500.5)).toBe(false);
+    expect(meetsCitadelSoftWallBadgeGate(Number.NaN)).toBe(false);
+    expect(meetsCitadelSoftWallBadgeGate(Number.POSITIVE_INFINITY)).toBe(false);
+    expect(meetsCitadelSoftWallBadgeGate(500)).toBe(true);
+    expect(meetsCitadelSoftWallBadgeGate(500n)).toBe(true);
+    expect(() => assertCitadelSoftWall({}, 500.5)).toThrow(CITADEL_SOFT_WALL_BLOCKED);
   });
 });

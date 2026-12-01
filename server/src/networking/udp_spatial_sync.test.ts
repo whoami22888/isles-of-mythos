@@ -91,4 +91,19 @@ describe("UDP spatial sync (Prompt 022)", () => {
     expect(hermiteSample(0, 1, 10, 1, 0, 10)).toBeCloseTo(0);
     expect(hermiteSample(0, 1, 10, 1, 1, 10)).toBeCloseTo(10);
   });
+
+  it("rejects malformed datagrams with the typed snapshot error", () => {
+    const bytes = (text: string) => new TextEncoder().encode(text);
+    for (const payload of [
+      bytes("{not json"),
+      Uint8Array.from([0xff, 0xfe, 0x7b]),
+      bytes("null"),
+      bytes(JSON.stringify({ sentAtMs: 1, entities: [{ id: 7, x: 0, y: 0, vx: 0, vy: 0 }] })),
+      bytes(JSON.stringify({ sentAtMs: 1, entities: [{ id: "a", x: "0", y: 0, vx: 0, vy: 0 }] })),
+      bytes(JSON.stringify({ sentAtMs: 1, entities: [null] })),
+    ]) {
+      expect(() => decodeSpatialSnapshot(payload)).toThrow("INVALID_SPATIAL_SNAPSHOT");
+    }
+    expect(decodeSpatialSnapshot(bytes(JSON.stringify({ sentAtMs: 1, entities: [{ id: "a", x: 1, y: 2, vx: 0, vy: 0 }] }))).entities).toHaveLength(1);
+  });
 });

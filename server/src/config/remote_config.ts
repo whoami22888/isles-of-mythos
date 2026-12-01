@@ -11,14 +11,16 @@ export class RemoteConfig {
   private version = 0;
   private sheet: BalanceSheet = { version: 0, dropRates: {}, prices: {}, events: {} };
 
+  // The sheet is stored and handed out as deep copies so callers cannot mutate the
+  // published configuration without going through publish() (which bumps the version).
   publish(next: Omit<BalanceSheet, "version">): BalanceSheet {
     this.version += 1;
-    this.sheet = { version: this.version, ...next };
-    return this.sheet;
+    this.sheet = structuredClone({ version: this.version, dropRates: next.dropRates, prices: next.prices, events: next.events });
+    return structuredClone(this.sheet);
   }
 
   current(): BalanceSheet {
-    return this.sheet;
+    return structuredClone(this.sheet);
   }
 
   payload(): Uint8Array {
