@@ -34,8 +34,8 @@ describe("shard router", () => {
     expect(router.verify(forged.sessionToken)).toBeNull();
     const genuine = router.route({ userId: "victim", country: "AU" }, 1).sessionToken;
     const last = genuine.at(-1) === "A" ? "B" : "A";
-    expect(router.verify(genuine.slice(0, -1) + last)).toBeNull();
-    expect(router.verify(genuine + "A")).toBeNull();
+    expect(router.verify(`${genuine.slice(0, -1)}${last}`)).toBeNull();
+    expect(router.verify(`${genuine}A`)).toBeNull();
     expect(router.verify(genuine.slice(0, -2))).toBeNull();
   });
 
