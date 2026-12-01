@@ -345,7 +345,7 @@ None of the four B-014 values matches a current `WorldEventType`. They are not s
 3. Research owner supplies a canonical unlock registry or all current unlock placeholders are removed.
 4. Encounter owner defines a local encounter spawn namespace or all unsupported spawn values remain null.
 5. Runtime owner defines the allowed `trigger.weather` values and the `next_event` follow-up graph; reject unknown values and unresolved links.
-6. Embed approved per-scenario source URLs in `history_note`; resolve the 14 source-needed rows before historical claims are treated as verified.
+6. No additional source-needed rows remain in the current attribution table. Keep `history_note` and map labels conservative: cited sources support historical context only, while fictional/no-claim entries must not be presented as documented events. Reopen source work only if an entry's historical claim changes or a source is invalidated.
 7. Revalidate JSON schema, uniqueness, probability totals and exact final content-branch SHA after any edits.
 
 Validation tool: `python3 scripts/validate_b014_scenarios.py` checks the B-014 schema (always fails on schema errors) and lists unresolved runtime contract gaps; `--strict` is the runtime-readiness gate and must exit 0 before integration. At content SHA `a7899776bc3248e69e42ef2aefa443b896c44d78`: 150 scenarios, 0 schema errors, 174 runtime gaps (92 non-ResourceId item references, 37 weather triggers, 37 negative item deltas, 8 unresolved `next_event` links).
