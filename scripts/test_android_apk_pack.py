@@ -2,6 +2,7 @@
 """Unit tests for the Godot Android APK project-pack inspector and store rewrite."""
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 import zipfile
@@ -79,6 +80,59 @@ class AndroidApkPackTests(unittest.TestCase):
                 self.assertEqual(info.compress_type, zipfile.ZIP_STORED)
                 self.assertEqual(zf.read("assets/project.binary"), b"ECFG" + b"payload")
             self.assertEqual(pack.cmd_check(out), 0)
+
+
+    def test_empty_project_binary_is_reported_once(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            apk = Path(td) / "empty-binary.apk"
+            write_apk(apk, {
+                "assets/project.binary": (b"", zipfile.ZIP_STORED),
+                "assets/assets.sparsepck": (b"GDPC" + b"\x00" * 8, zipfile.ZIP_STORED),
+            })
+            errors = pack.inspect_apk(apk)["errors"]
+            self.assertEqual([e for e in errors if "project.binary is empty" in e], ["assets/project.binary is empty"])
+
+    def test_missing_build_tool_raises_handleable_error(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            saved = {key: os.environ.pop(key, None) for key in ("ANDROID_HOME", "ANDROID_SDK_ROOT", "PATH")}
+            os.environ["PATH"] = td
+            try:
+                with self.assertRaises(pack.BuildToolNotFound):
+                    pack.find_build_tool("zipalign", td)
+                self.assertFalse(issubclass(pack.BuildToolNotFound, SystemExit))
+                apk = Path(td) / "in.apk"
+                write_apk(apk, {
+                    "assets/project.binary": (b"ECFG" + b"\x00" * 8, zipfile.ZIP_DEFLATED),
+                    "assets/assets.sparsepck": (b"GDPC" + b"\x00" * 8, zipfile.ZIP_STORED),
+                })
+                keystore = Path(td) / "release.keystore"
+                keystore.write_bytes(b"not-used")
+                args = ["store", str(apk), "--keystore", str(keystore), "--storepass", "x", "--build-tools", td]
+                self.assertEqual(pack.main(args), 1)
+            finally:
+                for key, value in saved.items():
+                    if value is None:
+                        os.environ.pop(key, None)
+                    else:
+                        os.environ[key] = value
+
+    def test_store_preserves_utf8_names_while_clearing_data_descriptor_bit(self) -> None:
+        # Review on PR #306 claimed `flag_bits & ~0x8` clears the UTF-8 flag. In APPNOTE 4.4.4,
+        # bit 3 (0x8) is the data-descriptor flag; the UTF-8 (EFS) flag is bit 11 (0x800).
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "src.apk"
+            write_apk(src, {
+                "assets/project.binary": (b"ECFG" + b"\x00" * 8, zipfile.ZIP_DEFLATED),
+                "assets/assets.sparsepck": (b"GDPC" + b"\x00" * 8, zipfile.ZIP_STORED),
+                "assets/l\u00e9gende.txt": (b"x", zipfile.ZIP_DEFLATED),
+            })
+            out = Path(td) / "out.apk"
+            pack.rewrite_stored(src, out)
+            with zipfile.ZipFile(out) as zf:
+                info = zf.getinfo("assets/l\u00e9gende.txt")
+                self.assertTrue(info.flag_bits & 0x800)
+                self.assertFalse(info.flag_bits & 0x8)
+                self.assertEqual(zf.read(info), b"x")
 
 
 if __name__ == "__main__":
