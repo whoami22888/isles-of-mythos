@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Regression tests for scripts/verify_build_acceptance.sh (Prompt 040 follow-up).
 
 Covers the PR #327 review findings: the script must be executable and must only
@@ -9,6 +8,7 @@ npm is replaced by a stub on PATH, so no database, migration or network access o
 import json
 import os
 import pathlib
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -16,6 +16,9 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "verify_build_acceptance.sh"
+# Resolve absolute executables once so no subprocess relies on a partial path lookup.
+BASH = shutil.which("bash") or "/bin/bash"
+GIT = shutil.which("git") or "/usr/bin/git"
 
 STUB_NPM = """#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "$NPM_CALLS"
@@ -24,10 +27,11 @@ exit 0
 
 
 class VerifyBuildAcceptanceTest(unittest.TestCase):
+    """Runs the acceptance script against a stubbed npm and inspects the calls it makes."""
+
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        tmp = pathlib.Path(self.tmp.name)
+        """Create a temp PATH whose npm stub records each invocation."""
+        tmp = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
         bindir = tmp / "bin"
         bindir.mkdir()
         npm = bindir / "npm"
@@ -43,23 +47,31 @@ class VerifyBuildAcceptanceTest(unittest.TestCase):
         }
 
     def run_script(self, **extra):
+        """Run the script with the stub environment plus `extra`; callers assert the exit code."""
         env = dict(self.env)
         env.update(extra)
-        return subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=120)
+        return subprocess.run(
+            [BASH, str(SCRIPT)], env=env, capture_output=True, text=True, timeout=120, check=False
+        )
 
     def npm_calls(self):
+        """Return the argument lines recorded by the npm stub."""
         return self.calls.read_text().splitlines() if self.calls.exists() else []
 
     def test_script_is_committed_executable(self):
+        """The script is executable on disk and committed with git mode 100755."""
         mode = SCRIPT.stat().st_mode
-        self.assertTrue(mode & stat.S_IXUSR, "verify_build_acceptance.sh must be executable (100755)")
-        tracked = subprocess.run(["git", "ls-files", "-s", str(SCRIPT.relative_to(ROOT))], cwd=ROOT,
-                                 capture_output=True, text=True)
+        self.assertTrue(mode & stat.S_IXUSR, "verify_build_acceptance.sh must be executable")
+        tracked = subprocess.run(
+            [GIT, "ls-files", "-s", str(SCRIPT.relative_to(ROOT))],
+            cwd=ROOT, capture_output=True, text=True, check=False,
+        )
         if tracked.returncode == 0 and tracked.stdout.strip():
             self.assertTrue(tracked.stdout.startswith("100755"), tracked.stdout)
 
     def test_only_existing_npm_scripts_are_invoked(self):
-        result = self.run_script(DATABASE_URL="postgres://postgres:postgres@127.0.0.1:5432/isles_test")
+        """Every npm call names a script defined in the matching package.json."""
+        result = self.run_script(DATABASE_URL="postgres://u:p@127.0.0.1:5432/isles_test")
         calls = self.npm_calls()
         self.assertTrue(calls, result.stdout + result.stderr)
         root_scripts = json.loads((ROOT / "package.json").read_text())["scripts"]
@@ -83,15 +95,18 @@ class VerifyBuildAcceptanceTest(unittest.TestCase):
         ])
 
     def assert_refused(self, result):
+        """Assert the guard refused and no npm step ran."""
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("REFUSING", result.stdout)
         self.assertEqual(self.npm_calls(), [], "no npm step may run after a refusal")
 
     def test_refuses_production_environment(self):
+        """ENVIRONMENT=production is refused outright."""
         self.assert_refused(self.run_script(
             ENVIRONMENT="production", DATABASE_URL="postgres://u:p@127.0.0.1/isles_test"))
 
     def test_refuses_isles_test_substring_outside_database_name(self):
+        """`isles_test` in the password, host, query or a longer name does not pass the guard."""
         for url in (
             "postgres://u:isles_test@prod-db.internal:5432/isles",
             "postgres://u:p@prod-db.internal:5432/isles?application_name=isles_test",
@@ -104,11 +119,14 @@ class VerifyBuildAcceptanceTest(unittest.TestCase):
                 self.assert_refused(self.run_script(DATABASE_URL=url))
 
     def test_allow_nontest_db_still_refuses_production_looking_url(self):
+        """ALLOW_NONTEST_DB cannot override a production-looking URL."""
         self.assert_refused(self.run_script(
             ALLOW_NONTEST_DB="1", DATABASE_URL="postgres://u:p@prod-db.internal:5432/isles"))
 
     def test_accepts_isles_test_with_query_string(self):
-        result = self.run_script(DATABASE_URL="postgres://u:p@127.0.0.1:5432/isles_test?sslmode=disable")
+        """A real isles_test database with query parameters is accepted."""
+        url = "postgres://u:p@127.0.0.1:5432/isles_test?sslmode=disable"
+        result = self.run_script(DATABASE_URL=url)
         self.assertNotIn("REFUSING", result.stdout)
         self.assertTrue(self.npm_calls())
 
