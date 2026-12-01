@@ -30,11 +30,17 @@ if [[ "${environment}" == "production" || "${environment}" == "prod" ]]; then
   log "REFUSING to run against production (ENVIRONMENT=$environment)"
   exit 1
 fi
-if [[ "$db_url" == *prod* && "$db_url" != *isles_test* ]]; then
+# Compare the database name itself (the last path segment, without query string)
+# rather than a substring of the whole URL, so "isles_test" in a password, host or
+# query parameter cannot make a production database look like the test database.
+db_name="${db_url%%\?*}"
+db_name="${db_name%%#*}"
+db_name="${db_name##*/}"
+if [[ "$db_url" == *prod* && "$db_name" != "isles_test" ]]; then
   log "REFUSING to run migrations against a production-looking DATABASE_URL"
   exit 1
 fi
-if [[ "$db_url" != *isles_test* && "${ALLOW_NONTEST_DB:-}" != "1" ]]; then
+if [[ "$db_name" != "isles_test" && "${ALLOW_NONTEST_DB:-}" != "1" ]]; then
   log "REFUSING to run unless DATABASE_URL targets isles_test"
   exit 1
 fi
@@ -46,9 +52,9 @@ cd "$ROOT"
 run_step "typecheck" npm run typecheck --workspace=server
 run_step "lint" npm run lint
 if [[ -d "$ROOT/server/migrations" ]]; then
-  run_step "migrate up (isles_test only)" npm run migrate --workspace=server -- up
-  run_step "migrate down (isles_test only)" npm run migrate --workspace=server -- down
-  run_step "migrate up restore (isles_test only)" npm run migrate --workspace=server -- up
+  run_step "migrate up (isles_test only)" npm run migrate:up --workspace=server
+  run_step "migrate down (isles_test only)" npm run migrate:down --workspace=server
+  run_step "migrate up restore (isles_test only)" npm run migrate:up --workspace=server
 fi
 run_step "server tests" npm test --workspace=server
 
