@@ -348,4 +348,6 @@ None of the four B-014 values matches a current `WorldEventType`. They are not s
 6. Embed approved per-scenario source URLs in `history_note`; resolve the 14 source-needed rows before historical claims are treated as verified.
 7. Revalidate JSON schema, uniqueness, probability totals and exact final content-branch SHA after any edits.
 
+Validation tool: `python3 scripts/validate_b014_scenarios.py` checks the B-014 schema (always fails on schema errors) and lists unresolved runtime contract gaps; `--strict` is the runtime-readiness gate and must exit 0 before integration. At content SHA `a7899776bc3248e69e42ef2aefa443b896c44d78`: 150 scenarios, 0 schema errors, 174 runtime gaps (92 non-ResourceId item references, 37 weather triggers, 37 negative item deltas, 8 unresolved `next_event` links).
+
 **Disposition:** CONTENT QA / SOURCE MAP PREPARED. Not runtime-ready, not a PR, not integrated, and not a merge recommendation.
