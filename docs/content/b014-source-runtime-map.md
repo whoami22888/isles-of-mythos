@@ -10,6 +10,8 @@
 
 ## Result
 
+**Latest content-contract correction — 2026-12-01:** Starting from branch HEAD `296c9cd328b799ca810471bbd989d7094eeb956b`, all non-null `effects.unlock` placeholders and all unregistered local `effects.spawn` labels were cleared to `null` in the updated scenario JSON blob `013a7b77c189bcbe474602d5f09c5e43c7edc624`. This follows the B-014 Notion requirement to omit unlocks until an authoritative research-skill ID exists and to use only current `WorldEventType` values. No lossy item aliases or invented spawn mappings were applied. The branch remains content-only and unintegrated.
+
 The branch contains 150 scenarios across nine categories. This map supplies a scenario-by-scenario source trail and separates contextual evidence from fictional invention. It does **not** claim that a cited source documents a scenario, character, choice, item reward or outcome. Source links support only the stated historical, archaeological, seamanship or survival context.
 
 - Scenario IDs: 150 unique.
@@ -19,6 +21,8 @@ The branch contains 150 scenarios across nine categories. This map supplies a sc
 - Probability sums: all choice outcome sums are 1.0.
 - Intro lines: none exceed 60 characters.
 - Non-null `trigger.needs_item`: 0.
+- Non-null `effects.unlock`: 0 (unapproved placeholders cleared).
+- Non-null `effects.spawn`: 0 (unregistered local encounter labels cleared).
 - Existing `history_note` values with a direct URL: 18/150. This companion map supplies links/statuses for the rest; it has not rewritten the JSON notes.
 - Attribution status: 94 context-linked; 56 explicitly fictional/no-claim; 0 require further source work.
 
@@ -261,7 +265,7 @@ Candidate aliases are deliberately **not applied**. Some lose important distinct
 
 ### Unlocks
 
-The JSON emits 44 distinct unlock identifiers:
+The previous JSON blob `f347ced0fd58917d1f85c97cf8368af8a5a06a2b` emitted 44 distinct unlock identifiers. All non-null `effects.unlock` values (47 occurrences across 44 distinct IDs) were cleared to `null` in updated JSON blob `013a7b77c189bcbe474602d5f09c5e43c7edc624` on 2026-12-01. No authoritative scenario/research-skill unlock catalogue was found in current main code search. The B-014 Notion directive explicitly says to omit `unlock` until an authoritative research-skill ID exists. The list below is retained as historical audit of removed placeholders only; none is active in the current JSON:
 
 - `bird_signs`
 - `captain_recruited`
@@ -312,7 +316,7 @@ No authoritative scenario/research-skill unlock catalogue was found in the curre
 
 ### Spawns
 
-The JSON emits four local encounter-like values: `damaged_sloop`, `pursuit_sloop`, `unknown_shore_party`, `utc_inspection_patrol`.
+The previous JSON emitted four local encounter-like values: `damaged_sloop`, `pursuit_sloop`, `unknown_shore_party`, `utc_inspection_patrol`. All 5 non-null occurrences were cleared to `null` in updated JSON blob `013a7b77c189bcbe474602d5f09c5e43c7edc624` on 2026-12-01 because none matches a current `WorldEventType`.
 
 Current `server/src/world-events.ts` defines only:
 
