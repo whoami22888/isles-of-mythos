@@ -182,9 +182,9 @@ describe("scoped player registration and admin authentication", () => {
 
       const login = await app.inject({ method: "POST", url: "/auth/login", payload: { identifier: "normal_player", password: PASSWORD } });
       const session = login.json<{ accessToken: string; refreshToken: string }>();
-      const viaRefresh = await app.inject({ method: "GET", url: "/auth/me", headers: { authorization: "Bearer " + session.refreshToken } });
+      const viaRefresh = await app.inject({ method: "GET", url: "/auth/me", headers: { authorization: `Bearer ${session.refreshToken}` } });
       expect(viaRefresh.statusCode).toBe(401);
-      const viaAccess = await app.inject({ method: "GET", url: "/auth/me", headers: { authorization: "Bearer " + session.accessToken } });
+      const viaAccess = await app.inject({ method: "GET", url: "/auth/me", headers: { authorization: `Bearer ${session.accessToken}` } });
       expect(viaAccess.statusCode).toBe(200);
     } finally { await app.close(); }
   });
