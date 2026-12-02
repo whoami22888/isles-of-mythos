@@ -351,3 +351,24 @@ None of the four B-014 values matches a current `WorldEventType`. They are not s
 Validation tool: `python3 scripts/validate_b014_scenarios.py` checks the B-014 schema (always fails on schema errors) and lists unresolved runtime contract gaps; `--strict` is the runtime-readiness gate and must exit 0 before integration. At content SHA `a7899776bc3248e69e42ef2aefa443b896c44d78`: 150 scenarios, 0 schema errors, 174 runtime gaps (92 non-ResourceId item references, 37 weather triggers, 37 negative item deltas, 8 unresolved `next_event` links).
 
 **Disposition:** CONTENT QA / SOURCE MAP PREPARED. Not runtime-ready, not a PR, not integrated, and not a merge recommendation.
+
+
+## Additional read-only QA — 2026-12-02
+
+Reviewed the exact scenario JSON blob `90328517bb16a9d96aba7bec9aaf7b0fa3f2917c` at content branch HEAD `bb90ed5e6d2cce3cd5eabf1be7a2eac985f78e38` against current main `3c182734c7ab6538df7712c636217ee3e5bef27d`. The current main `server/src/resource.ts` blob is `05dff2a55868c679595d476534b957ec4274cd92`, matching the catalogue used by the content branch.
+
+- Library shape: 150 scenarios, 300 choices and 612 outcomes. All 150 scenario objects contain the expected top-level and trigger fields; required choice/outcome fields, numeric values, probability sums, intro limits and history notes pass this independent structural audit.
+- **Additional unregistered requirements:** 10 `choices[].requires[].item` references are not in the 15-value `ResourceId` catalogue. The validator does not inspect `choices[].requires`, so its existing 0-schema-error / 174-runtime-gap result omits these 10 references.
+
+| Unregistered requirement item | Occurrences | Scenario IDs |
+|---|---:|---|
+| `timber` | 3 | `B014-WEATHER-001`, `B014-PIR-007`, `B014-WEATHER-001-ALT` |
+| `tool` | 4 | `B014-DISC-001`, `B014-CAST-006`, `B014-CAST-007`, `B014-SEA-003` |
+| `provisions` | 2 | `B014-PIR-009`, `B014-PIR-010` |
+| `torch` | 1 | `B014-MYST-002` |
+
+Do not alias these automatically. `timber` may be confused with the canonical `resource.wood`; `tool`, `provisions` and `torch` have no verified canonical ResourceId. The content/runtime owner must approve an item catalogue or replace these requirements before integration. This is 10 additional requirement occurrences, not a replacement for the validator's 174 reported gaps.
+
+The B-014 Notion task page still says 120 scenarios and links a 120-entry attachment, while the current branch JSON contains 150. The lead order asks for 120+, so 150 satisfies the numeric minimum, but the page/attachment must be reconciled before it is treated as the authoritative handoff. The content branch is 13 commits ahead and 55 behind current main (merge base `36ae616b7bcd3161e4028da134f26247c9e5e32b`); no rebase or integration was attempted.
+
+**Disposition:** content remains prepared only. The validator's `--strict` result is not a complete runtime-readiness proof until `choices[].requires` is validated and all item/weather/debit/follow-up contracts are supplied. No runtime or validator code was changed.
