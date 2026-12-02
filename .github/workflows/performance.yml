@@ -38,11 +38,15 @@ jobs:
           POSTGRES_DB: isles_test
         ports:
           - 5432:5432
+        # WAL fsync stays on; data lives on tmpfs so a noisy GitHub-hosted runner
+        # disk cannot stall COMMIT (WalSync / WALWrite) past the 150 ms gameplay p95 SLO.
+        # See #328 main Performance runs 46774643957 attempts 1 and 2.
         options: >-
           --health-cmd "pg_isready -U postgres -d isles_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
+          --tmpfs /var/lib/postgresql/data:rw,noexec,nosuid,size=1073741824
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
