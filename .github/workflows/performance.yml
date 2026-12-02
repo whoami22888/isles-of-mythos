@@ -162,6 +162,7 @@ jobs:
               sleep 1
             done
           ) > performance-system.log 2>&1 &
+          echo $! > metrics.pid
       - name: Self-test persisted-evidence validator
         run: node scripts/validate-performance-report.mjs --self-test
       - name: Run sustained load and validate live evidence
@@ -180,6 +181,12 @@ jobs:
         run: |
           kill "$(cat server.pid)" 2>/dev/null || true
           wait "$(cat server.pid)" 2>/dev/null || true
+          # The metrics logger writes performance-system.log until the server pid
+          # is gone, then exits. Wait for that flush before the manifest step,
+          # otherwise validate-manifest can fail with "Evidence size changed".
+          if test -f metrics.pid; then
+            wait "$(cat metrics.pid)" 2>/dev/null || true
+          fi
       - name: Verify acceptance evidence completeness
         if: always()
         shell: bash
