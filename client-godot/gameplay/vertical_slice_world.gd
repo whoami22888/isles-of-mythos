@@ -10,7 +10,8 @@ var _objectives: VBoxContainer
 const CraftPanel = preload("res://gameplay/craft_panel.gd")
 var _craft: VBoxContainer
 const TouchControls = preload("res://gameplay/touch_controls.gd")
-const PlayerAvatar = preload("res://gameplay/player_avatar.gd")
+const CameraTerrainCollisionBuilder = preload("res://scripts/camera_terrain_collision_factory.gd")
+const PlayerController = preload("res://entities/player/player.gd")
 var _touch: Control
 ## Camera orbit yaw (radians) around the authoritative player. Presentation
 ## only; manual move directions are rotated by it so "up" walks away from the
@@ -18,6 +19,7 @@ var _touch: Control
 ## seaward of the player and looks inland across the beach, so the coastal
 ## bay's cliff band is behind the player instead of between camera and player.
 var _camera_yaw := PI
+var _camera_focus_offset := Vector3.ZERO
 const CAMERA_ORBIT_RADIANS_PER_PIXEL := 0.008
 var _manual_moving := false
 ## Gameplay panels live in a viewport-bounded scroll area so every control
@@ -46,6 +48,7 @@ const DRAWER_LABEL_OPEN := "Close drawer"
 const DRAWER_LABEL_CLOSED := "Quests & crafting"
 var _panel: PanelContainer
 var _title: Label
+var _camera_mode_overlay: Label
 var _drawer_toggle: Button
 var _gameplay_hud := false
 var _drawer_open := true
@@ -56,8 +59,10 @@ var _session_live := false
 ## reconnect; cleared by the next successful authentication.
 var _reconnect_requested := false
 var _client: Node
+var _player_controller: Node
 var _player := Vector3.ZERO
 var _markers: Dictionary = {}
+var _creatures: Dictionary = {}
 var _status: Label
 var _state: Label
 var _gather: Button
@@ -75,6 +80,8 @@ const CHUNK_SIZE := 32.0
 # server still validates every gather, this only decides when to send intent.
 const GATHER_APPROACH_DISTANCE := 2.0
 const TAP_RESOURCE_RADIUS := 1.5
+## Target-selection hints only; the server revalidates weapon range and hit direction.
+const CREATURE_WEAPON_RANGES := {"cutlass": 1.6, "flintlock": 8.0, "harpoon": 9.0}
 const MOVE_ARRIVE_DISTANCE := 0.35
 const MOVE_INTERVAL_SECONDS := 0.08
 # Chunk snapshots are not pushed, so re-read the authoritative chunk on a
@@ -106,6 +113,23 @@ func _ready() -> void:
 	_title = $Interface/Panel/Margin/Content/Title
 	_drawer_toggle = $Interface/Panel/Margin/Content/DrawerToggle
 	_drawer_toggle.pressed.connect(toggle_drawer)
+	_camera_mode_overlay = Label.new()
+	_camera_mode_overlay.name = "CameraModeOverlay"
+	_camera_mode_overlay.text = "STRATEGIC VIEW"
+	_camera_mode_overlay.visible = false
+	_camera_mode_overlay.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_camera_mode_overlay.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_camera_mode_overlay.offset_left = -150.0
+	_camera_mode_overlay.offset_top = 18.0
+	_camera_mode_overlay.offset_right = 150.0
+	_camera_mode_overlay.offset_bottom = 58.0
+	_camera_mode_overlay.add_theme_font_size_override("font_size", 20)
+	_camera_mode_overlay.add_theme_color_override("font_color", Color("#f4e6c8"))
+	_camera_mode_overlay.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.85))
+	_camera_mode_overlay.add_theme_constant_override("shadow_outline_size", 4)
+	$Interface.add_child(_camera_mode_overlay)
+	var camera := $Camera as CameraZoomController
+	camera.camera_mode_changed.connect(_on_camera_mode_changed)
 	_gather.pressed.connect(_gather_nearest)
 	_connect_button.pressed.connect(_connect)
 	_hud_scroll = ScrollContainer.new()
@@ -142,6 +166,12 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(_on_viewport_resized)
 	_client = Protocol.new()
 	add_child(_client)
+	# Resolve the autoload by node path instead of a compile-time singleton identifier.
+	# This script is also preloaded by isolated SceneTree smoke tests, where GDScript
+	# may parse it before autoload singleton names are available.
+	var game_manager := get_node_or_null("/root/GameManager")
+	if game_manager == null or not game_manager.has_method("bind_protocol") or not bool(game_manager.call("bind_protocol", _client)):
+		push_error("GameManager could not bind authoritative protocol signals")
 	_client.status_changed.connect(_on_transport_status)
 	_client.authenticated.connect(_on_authenticated)
 	_client.player_state_received.connect(_on_player_state)
@@ -150,7 +180,11 @@ func _ready() -> void:
 	_client.server_rejected.connect(_on_rejection)
 	_client.command_rejected.connect(func(request_id: String, code: String) -> void: _craft.on_craft_rejected(request_id, code))
 	_client.command_outcome_unknown.connect(_on_outcome_unknown)
+	_client.combat_result_received.connect(_on_combat_result)
+	_client.projectile_spawn_received.connect(_on_projectile_spawn)
 	_client.auth_failed.connect(_on_auth_failed)
+	if _player_controller != null:
+		_player_controller.call("bind_protocol", _client)
 	var endpoint := OS.get_environment("IOM_WS_URL")
 	if endpoint.is_empty():
 		endpoint = ProjectSettings.get_setting("application/config/default_ws_url", "ws://127.0.0.1:3000/ws")
@@ -263,25 +297,59 @@ func _mount_touch_controls() -> void:
 	$Interface.add_child(_touch)
 	$Interface.move_child(_touch, 0)
 	_touch.camera_drag.connect(_on_camera_drag)
+	_touch.camera_pinch_started.connect(_on_camera_pinch_started)
+	_touch.camera_pinch.connect(_on_camera_pinch)
+	_touch.camera_pinch_ended.connect(_on_camera_pinch_ended)
 	_touch.tapped.connect(_handle_tap)
+	if _player_controller != null:
+		_player_controller.call("bind_touch_controls", _touch)
+		var blocked_controls: Variant = _player_controller.call("get_blocked_controls")
+		if blocked_controls is Array:
+			for control in blocked_controls:
+				if control is Control:
+					_touch.blocked_controls.append(control)
 
 func _on_camera_drag(delta: Vector2) -> void:
 	_camera_yaw = wrapf(_camera_yaw - delta.x * CAMERA_ORBIT_RADIANS_PER_PIXEL, -PI, PI)
-	_follow_camera()
+	var camera := $Camera as CameraZoomController
+	camera.set_orbit_yaw(_camera_yaw)
+	if not is_zero_approx(delta.y):
+		camera.pan_by_pixels(Vector2(0.0, delta.y))
+		_camera_focus_offset = camera.focus_point - _camera_target()
+	_frame_player_in_play_area(camera)
+
+
+func _on_camera_pinch_started() -> void:
+	var camera := $Camera as CameraZoomController
+	if camera != null:
+		camera.begin_routed_pinch()
+
+
+func _on_camera_pinch_ended() -> void:
+	var camera := $Camera as CameraZoomController
+	if camera != null:
+		camera.end_routed_pinch()
+
+
+func _on_camera_pinch(distance_delta: float, midpoint_delta: Vector2) -> void:
+	var camera := $Camera as CameraZoomController
+	camera.apply_touch_gesture(distance_delta, midpoint_delta)
+	_camera_focus_offset = camera.focus_point - _camera_target()
+	_frame_player_in_play_area(camera)
+
+
+func _on_camera_mode_changed(is_top_down: bool) -> void:
+	if _camera_mode_overlay != null:
+		_camera_mode_overlay.visible = is_top_down
 
 ## The single manual-movement source: keyboard actions and the touch joystick
 ## (screen space, +y = down/towards camera) combined into a unit world XZ
 ## direction, rotated by the camera orbit. Zero when there is no input.
 func manual_move_intent() -> Vector2:
-	var screen := Vector2.ZERO
-	var focus := get_viewport().gui_get_focus_owner()
-	if not (focus is LineEdit):
-		screen = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
-	if _touch != null:
-		screen += _touch.joystick_vector()
-	if screen.length() < 0.0001:
+	if _player_controller == null or not is_instance_valid(_player_controller):
 		return Vector2.ZERO
-	return screen.normalized().rotated(-_camera_yaw)
+	var intent: Variant = _player_controller.call("movement_intent", _camera_yaw)
+	return intent if intent is Vector2 else Vector2.ZERO
 
 ## Sends the manual direction through the existing server `move` intent at the
 ## same bounded cadence as tap-to-move. Returns true while manual input is held.
@@ -343,13 +411,15 @@ func _build_scaffold_world() -> void:
 	_recenter_ground()
 	# Presentation-only avatar (rigged character, capsule fallback); the server
 	# position below is still the only thing that moves it.
-	var player := PlayerAvatar.new()
+	var player = PlayerController.new()
 	player.feet_offset = PLAYER_HALF_HEIGHT
 	player.name = "ServerPlayerRepresentation"
 	add_child(player)
-	player.position = Vector3(_player.x, _feet_height(_player.x, _player.z) + PLAYER_HALF_HEIGHT, _player.z)
+	player.set_server_position(Vector3(_player.x, _feet_height(_player.x, _player.z) + PLAYER_HALF_HEIGHT, _player.z))
 	_player = player.position
-	player.observe_server_position(_player)
+	_player_controller = player
+	player.gather_requested.connect(_gather_nearest)
+	player.attack_requested.connect(_attack_nearest_creature)
 	if _coastal == null:
 		var light := DirectionalLight3D.new()
 		light.rotation_degrees = Vector3(-55, -25, 0)
@@ -366,6 +436,10 @@ func _mount_coastal_world() -> void:
 	_coastal = packed.instantiate()
 	_coastal.name = "CoastalWorld"
 	add_child(_coastal)
+	# Keep camera-only terrain collision in the gameplay presentation mount; it never enters gameplay-body collision.
+	var camera_terrain_collision := CameraTerrainCollisionBuilder.build_for(_coastal, CameraZoomController.CAMERA_TERRAIN_COLLISION_LAYER)
+	if camera_terrain_collision != null:
+		_coastal.add_child(camera_terrain_collision)
 	var gameplay = _coastal.get("gameplay_camera")
 	if gameplay is Camera3D:
 		(gameplay as Camera3D).current = false
@@ -389,17 +463,17 @@ func _mount_coastal_world() -> void:
 	# explicit low/medium IOM_VISUAL_QUALITY turns them off). The gameplay mount
 	# must not override it.
 
-## About 22.5 m from the player's feet at the same ~49 degree pitch: close
-## enough that the 1.8 m avatar reads on a phone, far enough to see the beach.
-const CAMERA_OFFSET := Vector3(0, 13.5, 15.0)
+func _camera_target() -> Vector3:
+	return Vector3(_player.x, _player.y - PLAYER_HALF_HEIGHT, _player.z)
 
-# Keep the gameplay camera on the authoritative player so an account restored
-# far from the origin is still on screen. Presentation only; no game state.
+
+# Keep the integrated zoom controller focused on the authoritative player.
+# The pan offset is presentation-only and persists as the player moves.
 func _follow_camera() -> void:
 	_recenter_ground()
-	var camera: Camera3D = $Camera
-	var target := Vector3(_player.x, _player.y - PLAYER_HALF_HEIGHT, _player.z)
-	camera.look_at_from_position(target + CAMERA_OFFSET.rotated(Vector3.UP, _camera_yaw), target)
+	var camera := $Camera as CameraZoomController
+	camera.set_orbit_yaw(_camera_yaw)
+	camera.set_focus_point(_camera_target() + _camera_focus_offset)
 	_frame_player_in_play_area(camera)
 
 func _on_viewport_resized() -> void:
@@ -416,7 +490,9 @@ func _frame_player_in_play_area(camera: Camera3D) -> void:
 		return
 	var free_left := clampf(panel.get_global_rect().end.x, 0.0, screen.x * 0.6)
 	var shift_px := (free_left + screen.x) * 0.5 - screen.x * 0.5
-	var view_height := 2.0 * CAMERA_OFFSET.length() * tan(deg_to_rad(camera.fov) * 0.5)
+	var zoom_camera := camera as CameraZoomController
+	var camera_distance := zoom_camera.get_rendered_distance() if zoom_camera != null else camera.global_position.distance_to(_camera_target())
+	var view_height := 2.0 * camera_distance * tan(deg_to_rad(camera.fov) * 0.5)
 	camera.h_offset = -shift_px * view_height / screen.y
 
 # Snap the scaffold ground to the centre of the player's chunk (not the raw position, so it does not jitter
@@ -545,6 +621,8 @@ func _approach_step() -> void:
 
 func _on_player_state(state: Dictionary) -> void:
 	_craft.set_inventory(state.get("inventory"))
+	if _player_controller != null:
+		_player_controller.call("apply_server_state", state)
 	var x = state.get("x")
 	var y = state.get("y")
 	if x is int or x is float:
@@ -554,8 +632,8 @@ func _on_player_state(state: Dictionary) -> void:
 		_player = Vector3(float(x), _player.y, float(world_y))
 		_recenter_ground()
 		_player.y = _feet_height(_player.x, _player.z) + PLAYER_HALF_HEIGHT
-		$ServerPlayerRepresentation.position = _player
-		$ServerPlayerRepresentation.observe_server_position(_player)
+		if _player_controller != null:
+			_player_controller.call("set_server_position", _player)
 		_follow_camera()
 		var health = state.get("health", 1)
 		if _death:
@@ -599,6 +677,33 @@ func _on_world_chunk(request_id: String, chunk: Dictionary) -> void:
 		if not current_ids.has(resource_id):
 			_markers[resource_id].queue_free()
 			_markers.erase(resource_id)
+
+	# Creature IDs and positions come from the same authoritative chunk snapshot.
+	# They are targeting metadata only; this client never simulates creature state.
+	var current_creature_ids: Dictionary = {}
+	for creature in chunk.get("creatures", []):
+		if not creature is Dictionary:
+			continue
+		var creature_id = creature.get("id")
+		var species = creature.get("species")
+		var creature_x = creature.get("x")
+		var creature_y = creature.get("y")
+		if not creature_id is String or not creature_id.begins_with("creature:") or creature_id.length() > 128:
+			continue
+		if not species is String or not ["slime", "boar", "raptor", "fire_wisp"].has(species):
+			continue
+		if not (creature_x is int or creature_x is float) or not (creature_y is int or creature_y is float):
+			continue
+		var x := float(creature_x)
+		var y := float(creature_y)
+		if not is_finite(x) or not is_finite(y):
+			continue
+		current_creature_ids[creature_id] = true
+		_creatures[creature_id] = {"species": species, "position": Vector2(x, y)}
+	# Depleted or out-of-chunk targets are discarded on the next server snapshot.
+	for creature_id in _creatures.keys():
+		if not current_creature_ids.has(creature_id):
+			_creatures.erase(creature_id)
 
 func _create_resource_marker(resource_id: String) -> MeshInstance3D:
 	var marker := MeshInstance3D.new()
@@ -787,6 +892,13 @@ func _configure_objectives() -> void:
 func _return_to_login(reason: String) -> void:
 	_refreshing = false
 	_stop_approach()
+	# Clear the autoload synchronously before the replacement login scene enters
+	# the tree; waiting for queue_free() would expose the prior account this frame.
+	var game_manager := get_node_or_null("/root/GameManager")
+	if game_manager != null and game_manager.has_method("end_session"):
+		game_manager.call("end_session")
+	else:
+		push_error("GameManager unavailable during terminal session teardown")
 	var boot = load("res://scenes/boot.tscn").instantiate()
 	get_tree().root.add_child(boot)
 	get_tree().current_scene = boot
@@ -812,6 +924,67 @@ func _gather_nearest() -> void:
 func _send_gather(nearest_id: String) -> void:
 	var request_id: String = _client.request_gather(nearest_id)
 	_status.text = "Awaiting server gather ACK (%s)" % request_id if not request_id.is_empty() else "Command window unavailable"
+
+func _nearest_creature_for_attack(item_id: String) -> Dictionary:
+	var max_range := float(CREATURE_WEAPON_RANGES.get(item_id, 0.0))
+	if max_range <= 0.0:
+		return {}
+	var origin := Vector2(_player.x, _player.z)
+	var nearest: Dictionary = {}
+	var nearest_distance := max_range
+	for creature_id in _creatures:
+		var creature = _creatures[creature_id]
+		if not creature is Dictionary:
+			continue
+		var target_position: Variant = creature.get("position")
+		if not target_position is Vector2:
+			continue
+		var distance := origin.distance_to(target_position)
+		if distance <= nearest_distance:
+			nearest_distance = distance
+			nearest = {
+				"id": creature_id,
+				"species": creature.get("species", ""),
+				"position": target_position,
+				"distance": distance,
+			}
+	return nearest
+
+func _attack_nearest_creature(item_id: String) -> void:
+	if _client == null or not _client.is_authenticated():
+		_status.text = "Authenticate before issuing a server attack"
+		return
+	var target := _nearest_creature_for_attack(item_id)
+	if target.is_empty():
+		_status.text = "No server-visible creature within %s range" % item_id
+		return
+	var origin := Vector2(_player.x, _player.z)
+	var facing: Vector2 = target["position"] - origin
+	if facing.length_squared() < 0.00000001:
+		_status.text = "Cannot attack a target at the player origin"
+		return
+	var request_id: String = _client.request_attack(str(target["id"]), facing)
+	_status.text = "Server attack sent (%s)" % request_id if not request_id.is_empty() else "Attack command window unavailable"
+
+func _on_combat_result(message: Dictionary) -> void:
+	var damage = message.get("damage")
+	var damage_text := "?"
+	if damage is int or damage is float:
+		damage_text = str(roundi(float(damage)))
+	var target_id = message.get("targetId", "creature")
+	var critical: bool = message.get("critical", false) == true
+	var killed: bool = message.get("killed", false) == true
+	_status.text = "Combat result: %s damage%s%s" % [
+		damage_text,
+		" critical" if critical else "",
+		" — defeated" if killed else " (%s)" % str(target_id),
+	]
+	if killed:
+		_request_current_chunk()
+
+func _on_projectile_spawn(message: Dictionary) -> void:
+	var target_id = message.get("targetId", "creature")
+	_status.text = "Server projectile launched at %s" % str(target_id)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch and event.pressed:

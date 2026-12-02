@@ -92,4 +92,22 @@ describe("replayable mutation coordinator", () => {
       () => { throw new Error("diagnostic failure"); },
     )).resolves.toBe("conflict");
   });
+
+  it("does not replay a response rejected by shouldRemember, so a later retry re-executes", async () => {
+    const replay = new CombatReplayCache<string>();
+    const pending = new Map<string, Promise<string>>();
+    const outcomes = ["REQUEST_DUPLICATE", "granted"];
+    let executions = 0;
+    const operation = () => { executions += 1; return outcomes.shift() ?? "unexpected"; };
+    const transient = (response: string) => response !== "REQUEST_DUPLICATE";
+
+    await expect(runReplayableRequest(replay, pending, "user", "req", "craft|recipe", operation, "conflict", undefined, transient))
+      .resolves.toBe("REQUEST_DUPLICATE");
+    expect(replay.lookup("user", "req", "craft|recipe")).toEqual({ kind: "miss" });
+    await expect(runReplayableRequest(replay, pending, "user", "req", "craft|recipe", operation, "conflict", undefined, transient))
+      .resolves.toBe("granted");
+    await expect(runReplayableRequest(replay, pending, "user", "req", "craft|recipe", operation, "conflict", undefined, transient))
+      .resolves.toBe("granted");
+    expect(executions).toBe(2);
+  });
 });

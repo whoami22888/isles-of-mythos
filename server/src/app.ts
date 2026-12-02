@@ -13,8 +13,12 @@ import { createDbPool } from "./db.js";
 import { isGameplayAccessToken, registerAuthRoutes, verifyGameplayRequest } from "./auth.js";
 import { registerCreatureResearchRoutes } from "./creature-research-routes.js";
 import { registerDailyObjectiveRoutes } from "./daily-objectives.js";
+import { registerCitadelRoutes } from "./citadel.js";
+import { registerMythosCompanionRoutes } from "./mythos-companion.js";
 import { registerExpeditionRoutes } from "./expeditions.js";
 import { registerGuildObjectiveRoutes } from "./guild-objectives.js";
+import { registerPurchaseRoutes } from "./economy/purchase_handler.js";
+import { registerNpcCrewRoutes } from "./economy/npc_crew_store.js";
 import { log } from "./logger.js";
 import { parseClientMessage, type ServerMessage } from "./protocol.js";
 import { PLAYER_MAX_HEALTH, PlayerStore, serializePlayerState } from "./player.js";
@@ -51,6 +55,7 @@ import { PostgresAntiCheatEvidenceSink } from "./anti-cheat-evidence-store.js";
 import { RedisAntiCheatStateStore } from "./anti-cheat-store.js";
 import { createMutationTiming, measureMutationStage, runTimedMutation, type MutationTiming, type MutationTimingSnapshot } from "./mutation-timing.js";
 import { runReplayableRequest, type RequestDuplicateOutcome } from "./request-coordinator.js";
+import { connectRedisBufferClient, RedisWriteBackBuffer, runWithOptionalRequestLock } from "./storage/redis_buffer.js";
 import { BACKLOG_CLOSE_CODE, BACKLOG_CLOSE_REASON, MessageBacklogGuard, reportMessageFailure } from "./ws-backlog.js";
 import { buildCreatureSnapshotFrames, CreatureTooLargeError } from "./creature-snapshot.js";
 
@@ -135,6 +140,10 @@ export interface BuildAppOptions {
   antiCheatRedisUrl?: string;
   /** When true (and no `antiCheat` is injected), anti-cheat evidence is persisted to PostgreSQL. */
   persistAntiCheatEvidence?: boolean;
+  /** Injected write-back buffer (tests). When omitted, `sessionBufferRedisUrl` creates one. */
+  sessionBuffer?: RedisWriteBackBuffer;
+  /** When set (and no `sessionBuffer` is injected), ephemeral request locks and session write-back use Redis. */
+  sessionBufferRedisUrl?: string;
 }
 
 export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyInstance> {
@@ -163,6 +172,42 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     store: options.antiCheatRedisUrl ? new RedisAntiCheatStateStore({ url: options.antiCheatRedisUrl }) : undefined,
     sink: options.persistAntiCheatEvidence ? new PostgresAntiCheatEvidenceSink(db) : undefined,
   });
+
+  const ownsSessionBuffer = options.sessionBuffer === undefined && Boolean(options.sessionBufferRedisUrl);
+  const sessionBuffer = options.sessionBuffer ?? (options.sessionBufferRedisUrl
+    ? new RedisWriteBackBuffer({
+      redis: connectRedisBufferClient(options.sessionBufferRedisUrl),
+      ownsRedis: true,
+      flushToPostgres: async (userId, state) => {
+        const player = players.get(userId);
+        if (!player) return;
+        if (state.x !== undefined) player.x = state.x;
+        if (state.y !== undefined) player.y = state.y;
+        if (state.health !== undefined) player.health = state.health;
+        players.markDirty(userId);
+        await players.persistDirty();
+      },
+    })
+    : undefined);
+  sessionBuffer?.start();
+  // A Redis lock collision means the same request is still running elsewhere. That
+  // rejection is transient, so it is never stored as the replayed outcome; a retry
+  // after the original completes must receive the original result.
+  const lockDuplicateResponses = new WeakSet<ServerMessage>();
+  const lockDuplicate = (): ServerMessage => {
+    const response: ServerMessage = { type: "error", code: "REQUEST_DUPLICATE" };
+    lockDuplicateResponses.add(response);
+    return response;
+  };
+  const isReplayable = (response: ServerMessage): boolean => !lockDuplicateResponses.has(response);
+  const bufferSession = (userId: string): void => {
+    if (!sessionBuffer) return;
+    const player = players.get(userId);
+    if (!player) return;
+    void sessionBuffer.bufferSessionState(userId, { x: player.x, y: player.y, health: player.health }).catch((error) => {
+      log("session_buffer_failed", { message: error instanceof Error ? error.message : String(error) });
+    });
+  };
   // Anti-cheat observation is diagnostic and never gates a gameplay mutation: hard validity checks run in the
   // authoritative handlers/transactions. Observations are therefore fire-and-forget so a slow or failed
   // detection store can neither delay nor change the outcome of an action.
@@ -333,8 +378,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     }
     const previous = pendingCreatureOperations.get(userId) ?? Promise.resolve();
     const task = previous.catch(() => undefined).then(async () => {
-      const response = await operation();
-      creatureReplay.remember(userId, requestId, fingerprint, response);
+      const response = await runWithOptionalRequestLock(sessionBuffer, requestId, operation, lockDuplicate, userId);
+      if (isReplayable(response)) creatureReplay.remember(userId, requestId, fingerprint, response);
       return response;
     });
     const drain = task.then(() => undefined, () => undefined);
@@ -360,9 +405,10 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       userId,
       requestId,
       fingerprint,
-      operation,
+      () => runWithOptionalRequestLock(sessionBuffer, requestId, operation, lockDuplicate, userId),
       { type: "error", code: "INVALID_MESSAGE" },
       (outcome) => recordRequestDuplicate(userId, outcome),
+      isReplayable,
     );
   }
 
@@ -387,8 +433,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       recordRequestDuplicate(userId, "COALESCED");
       return existing;
     }
-    const task = Promise.resolve().then(operation).then((response) => {
-      baseReplay.remember(userId, requestId, fingerprint, response);
+    const task = Promise.resolve().then(() => runWithOptionalRequestLock(sessionBuffer, requestId, operation, lockDuplicate, userId)).then((response) => {
+      if (isReplayable(response)) baseReplay.remember(userId, requestId, fingerprint, response);
       return response;
     });
     pendingBaseRequests.set(key, task);
@@ -418,6 +464,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
         player.health = result.health;
         players.markDirty(userId);
         for (const socket of userSockets.get(userId) ?? []) send(socket, { type: "player_state", state: serializePlayerState(player) });
+        bufferSession(userId);
       }
       if (result.statuses.length === 0) playerStatuses.delete(userId);
       else playerStatuses.set(userId, result.statuses);
@@ -754,6 +801,12 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       log("anti_cheat_shutdown_failed", { message: error instanceof Error ? error.message : String(error) });
     }
     if (tickUnsettled !== undefined) throw tickUnsettled;
+    try {
+      if (sessionBuffer && ownsSessionBuffer) await sessionBuffer.close();
+      else if (sessionBuffer) await sessionBuffer.flushDirty();
+    } catch (error) {
+      log("session_buffer_shutdown_failed", { message: error instanceof Error ? error.message : String(error) });
+    }
     if (ownsDb) await db.end();
   });
 
@@ -823,9 +876,16 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
 
   await registerAuthRoutes(app, db);
   registerCreatureResearchRoutes(app, db, players);
-  registerDailyObjectiveRoutes(app, db, players);
-  registerExpeditionRoutes(app, db, players);
-  registerGuildObjectiveRoutes(app, db, players);
+  const pushPlayerState = (userId: string): void => {
+    const player = players.get(userId);
+    if (!player) return;
+    for (const socket of userSockets.get(userId) ?? []) send(socket, { type: "player_state", state: serializePlayerState(player) });
+  };
+  registerDailyObjectiveRoutes(app, db, players, pushPlayerState);
+  registerCitadelRoutes(app, db, players, bases, pushPlayerState);
+  registerMythosCompanionRoutes(app, db, players, pushPlayerState);
+  registerExpeditionRoutes(app, db, players, pushPlayerState);
+  registerGuildObjectiveRoutes(app, db, players, pushPlayerState);
 
   app.get("/shop/catalog", { schema: { tags: ["shop"] } }, () => ({
     items: SHOP_ITEMS.map(serializeShopItem),
@@ -861,9 +921,18 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
         const totalGold = calculatePurchase(item, request.body.quantity);
         if (totalGold === null) return reply.code(400).send({ error: "INVALID_PURCHASE_QUANTITY" });
         await players.loadOrCreate(userId);
-        const purchase = await players.purchase(userId, request.body.requestId, item, request.body.quantity, totalGold);
+        const purchase = await runWithOptionalRequestLock(
+          sessionBuffer,
+          request.body.requestId,
+          () => players.purchase(userId, request.body.requestId, item, request.body.quantity, totalGold),
+          () => { throw new Error("REQUEST_DUPLICATE"); },
+          userId,
+        );
         return { requestId: request.body.requestId, transactionId: purchase.transactionId, itemId: item.id, quantity: request.body.quantity, totalGold: totalGold.toString(), state: purchase.state };
       } catch (error) {
+        if (error instanceof Error && error.message === "REQUEST_DUPLICATE") {
+          return reply.code(409).send({ error: "REQUEST_DUPLICATE" });
+        }
         if (error instanceof Error && error.message === "INSUFFICIENT_GOLD") {
           return reply.code(409).send({ error: "INSUFFICIENT_GOLD" });
         }
@@ -884,6 +953,9 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       }
     },
   );
+
+  registerPurchaseRoutes(app, db, players);
+  registerNpcCrewRoutes(app, db, players);
 
   app.get("/ws", { websocket: true, config: { rateLimit: { max: 2000, timeWindow: "1 minute" } } }, (socket: WebSocket) => {
     sockets.add(socket);
@@ -1025,6 +1097,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
           for (const movementSocket of userSockets.get(userId) ?? []) {
             send(movementSocket, playerStateMessage);
           }
+          bufferSession(userId);
           return;
         }
 
@@ -1044,7 +1117,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
           }
           state.selectedHotbarSlot = message.slot;
           players.markDirty(userId);
-          send(socket, { type: "player_state", state: serializePlayerState(state) });
+          // Selection is shared player state: keep every authenticated socket's HUD in sync.
+          pushPlayerState(userId);
           return;
         }
 

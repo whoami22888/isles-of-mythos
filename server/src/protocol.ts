@@ -180,7 +180,7 @@ export type ServerMessage =
   | { type:"ship_crew"; requestId:string; crew:unknown }
   | { type:"fleet_state"; requestId:string; fleet:unknown }
   | { type:"fleet_list"; requestId:string; fleets:unknown[] }
-  | { type:"naval_combat_result"; requestId:string; attacker:unknown; target:unknown; damage:number; fireStarted?:boolean; captured?:boolean }
+  | { type:"naval_combat_result"; requestId:string; attacker:unknown; target:unknown; damage:number; fireStarted?:boolean; captured?:boolean; side?:"port"|"starboard"; cooldownMs?:number }
   | { type:"friends_list"; requestId:string; friends:FriendRecord[] }
   | { type:"blocks_list"; requestId:string; blockedUserIds:string[] }
   | { type:"social_operation_ok"; requestId:string }
@@ -206,7 +206,7 @@ export type ServerMessage =
   | { type:"mythic_content_list"; requestId:string; content:MythicContentSummary[] }
   | { type:"territory_season_state"; requestId:string; season:TerritorySeasonSummary|null; standings:TerritorySeasonStanding[] }
   | { type:"error"; requestId?: string; code:
-      | "INVALID_MESSAGE"|"UNSUPPORTED_MESSAGE"|"INVALID_REQUEST_ID"|"AUTH_REQUIRED"|"INVALID_TOKEN"|"INTERNAL_SERVER_ERROR"|"COMBAT_COOLDOWN"|"OUT_OF_RANGE"|"NO_STAMINA"|"NO_AMMO"|"COMBAT_IN_PROGRESS"|"PLAYER_DEAD"|"PLAYER_STUNNED"|"RATE_LIMITED"
+      | "INVALID_MESSAGE"|"UNSUPPORTED_MESSAGE"|"INVALID_REQUEST_ID"|"REQUEST_DUPLICATE"|"AUTH_REQUIRED"|"INVALID_TOKEN"|"INTERNAL_SERVER_ERROR"|"COMBAT_COOLDOWN"|"OUT_OF_RANGE"|"NO_STAMINA"|"NO_AMMO"|"COMBAT_IN_PROGRESS"|"PLAYER_DEAD"|"PLAYER_STUNNED"|"RATE_LIMITED"
       | "RESOURCE_NOT_FOUND"|"RESOURCE_DEPLETED"|"RESOURCE_OUT_OF_RANGE"|"RESOURCE_REQUEST_CONFLICT"|"RESOURCE_NODE_MISMATCH"|"RESOURCE_NODE_UPDATE_FAILED"
       | "CREATURE_TOO_HEALTHY"|"NO_CAPTURE_ORB"|"CREATURE_ALREADY_CAPTURED"|"CREATURE_NOT_FOUND"|"NO_CREATURE_FEED"|"CREATURE_NOT_TAMED"|"INVALID_PARTY_SLOT"
       | "BASE_ALREADY_EXISTS"|"BASE_NOT_FOUND"|"BASE_PERMISSION_DENIED"|"INVALID_BASE_COORDINATES"|"INVALID_BUILDING_TYPE"|"INVALID_BUILDING_LEVEL"
