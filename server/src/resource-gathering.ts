@@ -1,4 +1,6 @@
 import { measureMutationStage, type MutationTiming } from "./mutation-timing.js";
+import { randomUUID } from "node:crypto";
+import { performance } from "node:perf_hooks";
 import type { Pool } from "pg";
 import { applyInventoryDelta, runEconomyMutation } from "./economy.js";
 import type { ResourceNode } from "./world.js";
@@ -33,6 +35,24 @@ export async function gatherResource(
   if (!reward) throw new Error("RESOURCE_NOT_FOUND");
 
   const client = await measureMutationStage(timing, "poolAcquireMs", () => db.connect());
+  if (timing) {
+    // node-postgres receives this PID during connection startup; avoid a
+    // diagnostic query on the measured mutation's critical path.
+    const backendPid = (client as typeof client & { processID?: number | null }).processID;
+    timing.diagnostic = { traceId: randomUUID(), backendPid: Number.isInteger(backendPid) ? backendPid as number : -1 };
+  }
+  const commit = async (): Promise<void> => {
+    const before = timing?.diagnostic ? performance.eventLoopUtilization() : undefined;
+    try {
+      await measureMutationStage(timing, "commitMs", () => client.query("COMMIT"));
+    } finally {
+      if (timing?.diagnostic && before) {
+        const delta = performance.eventLoopUtilization(before);
+        timing.diagnostic.commitEventLoopActiveMs = delta.active;
+        timing.diagnostic.commitEventLoopIdleMs = delta.idle;
+      }
+    }
+  };
   let rollbackFailure: Error | undefined;
   try {
     await measureMutationStage(timing, "beginMs", () => client.query("BEGIN"));
@@ -51,7 +71,7 @@ export async function gatherResource(
     if (existing.rows[0]) {
       const row = existing.rows[0];
       if (row.fingerprint !== fingerprint) throw new Error("RESOURCE_REQUEST_CONFLICT");
-      await measureMutationStage(timing, "commitMs", () => client.query("COMMIT"));
+      await commit();
       return {
         transactionId: row.transaction_id,
         nodeId: row.node_id,
@@ -81,7 +101,31 @@ export async function gatherResource(
       throw new Error("RESOURCE_NODE_MISMATCH");
     }
     if (stored.depleted_until && new Date(stored.depleted_until).getTime() > Date.now()) {
-      throw new Error("RESOURCE_DEPLETED");
+      // A retry of a request that is still in flight misses the first ledger lookup (the winner has not
+      // committed yet), then waits on the node lock and finds the node depleted by that very request.
+      // Re-read the ledger now (READ COMMITTED sees the winner's commit) so the retry replays instead of failing.
+      const settled = await client.query<{
+        fingerprint: string;
+        transaction_id: string;
+        node_id: string;
+        item_id: string;
+        quantity: number;
+        respawns_at: string;
+      }>(
+        "SELECT fingerprint,transaction_id,node_id,item_id,quantity,respawns_at FROM resource_gather_requests WHERE user_id=$1 AND request_id=$2 FOR UPDATE",
+        [userId, requestId],
+      );
+      const prior = settled.rows[0];
+      if (!prior) throw new Error("RESOURCE_DEPLETED");
+      if (prior.fingerprint !== fingerprint) throw new Error("RESOURCE_REQUEST_CONFLICT");
+      await measureMutationStage(timing, "commitMs", () => client.query("COMMIT"));
+      return {
+        transactionId: prior.transaction_id,
+        nodeId: prior.node_id,
+        itemId: prior.item_id,
+        quantity: prior.quantity,
+        respawnsAt: new Date(prior.respawns_at).toISOString(),
+      };
     }
 
     const requestInsert = await client.query<{ request_id: string; transaction_id: string }>(
@@ -103,7 +147,7 @@ export async function gatherResource(
       const row = retry.rows[0];
       if (!row) throw new Error("RESOURCE_REQUEST_CONFLICT");
       if (row.fingerprint !== fingerprint) throw new Error("RESOURCE_REQUEST_CONFLICT");
-      await measureMutationStage(timing, "commitMs", () => client.query("COMMIT"));
+      await commit();
       return {
         transactionId: row.transaction_id,
         nodeId: row.node_id,
@@ -126,12 +170,11 @@ export async function gatherResource(
     const respawnsAt = updatedNode.rows[0]?.depleted_until;
     if (!respawnsAt) throw new Error("RESOURCE_NODE_UPDATE_FAILED");
 
-    await client.query(
-      "UPDATE resource_gather_requests SET respawns_at=$3,updated_at=CURRENT_TIMESTAMP WHERE user_id=$1 AND request_id=$2",
-      [userId, requestId, respawnsAt],
-    );
+    // PostgreSQL CURRENT_TIMESTAMP is fixed at transaction start, so the ledger
+    // deadline inserted above already matches this node deadline. Avoid a second
+    // ledger UPDATE on the latency-sensitive gather path.
 
-    await measureMutationStage(timing, "commitMs", () => client.query("COMMIT"));
+    await commit();
     return {
       transactionId: requestInsert.rows[0]?.transaction_id ?? (()=>{throw new Error("RESOURCE_TRANSACTION_ID_MISSING");})(),
       nodeId: node.id,

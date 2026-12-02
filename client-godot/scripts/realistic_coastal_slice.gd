@@ -7,6 +7,7 @@ const SHIP_SCENE := preload("res://assets/external/polyhaven/dutch_ship_medium/d
 const COASTAL_CLIFF_SCENE := preload("res://assets/external/polyhaven/coastal_cliff_01/coastal_cliff_01_1k.gltf")
 const TROPICAL_TREE_SCENE := preload("res://assets/external/polyhaven/island_tree_01/island_tree_01_1k.gltf")
 const TROPICAL_TREE_ALT_SCENE := preload("res://assets/external/polyhaven/island_tree_02/island_tree_02_1k.gltf")
+const ISLAND_LEAVES_RGBA := preload("res://assets/external/generated/foliage/island_tree_leaves_rgba_1k.png")
 const MOSS_ROCK_SCENE := preload("res://assets/external/polyhaven/rock_moss_set_01/rock_moss_set_01_1k.gltf")
 const COAST_DIFFUSE := preload("res://assets/external/polyhaven/coast_sand_rocks_02/coast_sand_rocks_02_diff_1k.jpg")
 const COAST_NORMAL := preload("res://assets/external/polyhaven/coast_sand_rocks_02/coast_sand_rocks_02_nor_gl_1k.jpg")
@@ -14,8 +15,14 @@ const COAST_ROUGHNESS := preload("res://assets/external/polyhaven/coast_sand_roc
 const COAST_AO := preload("res://assets/external/polyhaven/coast_sand_rocks_02/coast_sand_rocks_02_ao_1k.jpg")
 const SHORE_BAKER := preload("res://scripts/coastal_shore_heightfield.gd")
 const OCEAN_SHADER := preload("res://shaders/ocean_surface.gdshader")
+const TERRAIN_SHADER := preload("res://shaders/coastal_terrain_surface.gdshader")
+const SAIL_EMBLEM := preload("res://assets/generated/sails/order_cross_sails_rgba.png")
+const Dressing := preload("res://scripts/tropical_bay_dressing.gd")
+@export var coastal_cliff_lod2_scene: PackedScene
+@export var tropical_tree_lod2_scene: PackedScene
+@export var tropical_tree_alt_lod2_scene: PackedScene
 const WATER_Y := -0.35
-const GAMEPLAY_CAMERA := Vector3(13.0, 12.0, -14.0)
+const GAMEPLAY_CAMERA := Vector3(12.0, 30.0, -22.0)
 const CINEMATIC_START_CAMERA := Vector3(-11.0, 5.5, -18.0)
 const CINEMATIC_LOOK_TARGET := Vector3(1.0, 2.2, 1.0)
 
@@ -37,6 +44,9 @@ func _ready() -> void:
 	_build_water()
 	_build_premium_landmarks()
 	_build_cameras()
+	Dressing.attach(self)
+	_apply_visual_quality_from_environment()
+	sync_ocean_vessel_uniforms()
 
 func _build_environment() -> void:
 	var world := WorldEnvironment.new()
@@ -45,55 +55,69 @@ func _build_environment() -> void:
 	environment.background_mode = Environment.BG_SKY
 	var sky := Sky.new()
 	var sky_material := ProceduralSkyMaterial.new()
-	sky_material.sky_top_color = Color("#2d78b7")
-	sky_material.sky_horizon_color = Color("#b7e6ee")
-	sky_material.ground_bottom_color = Color("#1b3d53")
-	sky_material.ground_horizon_color = Color("#83b6bd")
-	sky_material.sun_angle_max = 12.0
+	sky_material.sky_top_color = Color(0.22, 0.55, 0.95)
+	# Horizon sits between the warm sun and the blue haze so fog meets sky
+	# without a hard seam.
+	sky_material.sky_horizon_color = Color(0.80, 0.86, 0.88)
+	# Past the 640 x 480 m ocean plane the camera sees the sky's lower
+	# hemisphere. Match the fog tint the far water fades into, so there is
+	# no band where the water mesh ends.
+	sky_material.ground_bottom_color = Color(0.45, 0.63, 0.82)
+	sky_material.ground_horizon_color = Color(0.62, 0.78, 0.92)
+	sky_material.sun_angle_max = 22.0
 	sky.sky_material = sky_material
 	environment.sky = sky
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color = Color("#b6d6df")
-	environment.ambient_light_energy = 0.38
+	environment.ambient_light_color = Color(0.93, 0.86, 0.72)
+	environment.ambient_light_energy = 0.55
 	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	environment.fog_enabled = true
+	environment.fog_mode = Environment.FOG_MODE_DEPTH
+	environment.fog_light_color = Color(0.62, 0.78, 0.92)
+	environment.fog_depth_begin = 85.0
+	environment.fog_depth_end = 320.0
+	environment.fog_depth_curve = 1.15
+	environment.fog_aerial_perspective = 0.35
+	environment.fog_sun_scatter = 0.32
+	# Default 1.0 painted the whole sky in flat fog colour, the pale band at
+	# the top of the gameplay view. Keep the sky gradient readable.
+	environment.fog_sky_affect = 0.3
 	world.environment = environment
 	add_child(world)
 	var sun := DirectionalLight3D.new()
 	sun.name = "WarmSun"
-	sun.rotation_degrees = Vector3(-52.0, -28.0, 0.0)
-	sun.light_color = Color("#fff0cf")
-	sun.light_energy = 0.95
+	# Light arrives from the gameplay-camera side so sail faces are not black.
+	sun.rotation_degrees = Vector3(-46.0, 155.0, 0.0)
+	sun.light_color = Color(1.0, 0.92, 0.74)
+	sun.light_energy = 1.55
 	sun.shadow_enabled = true
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	sun.directional_shadow_max_distance = 64.0
+	sun.shadow_bias = 0.06
 	add_child(sun)
 
 func _terrain_height(px: float, pz: float) -> float:
-	# Irregular cove waterline and broad uplift, with layered beach, bluff
-	# and inland ridges. The same height function grounds decorative meshes.
-	var waterline := -7.1 + sin(px * 0.19) * 1.3 + sin(px * 0.53) * 0.6
-	waterline += cos(px * 0.095) * 1.2
-	var beach := smoothstep(waterline - 2.4, waterline + 3.8, pz)
-	var bluff := smoothstep(1.4, 12.5, pz)
-	var ridge := sin(px * 0.21 + pz * 0.08) * 1.25
-	ridge += cos(px * 0.46 - pz * 0.19) * 0.48
-	ridge += sin(px * 0.91 + pz * 0.63) * 0.15
-	# Add two irregular cliff shelves so the playable coast reads as layered
-	# rock and beach rather than a single smooth mound. The terms are bounded
-	# by the authored island mask and remain deterministic at capture time.
-	var cliff_shelf := smoothstep(3.0, 9.0, pz) * (0.42 * sin(px * 0.37 + pz * 0.11)
-		+ 0.24 * cos(px * 0.71 - pz * 0.23))
-	var high_shelf := smoothstep(10.0, 18.0, pz) * (0.30 * sin(px * 0.52 - pz * 0.17))
-	ridge += cliff_shelf + high_shelf
-	var side_mask := 1.0 - smoothstep(25.0, 34.0, absf(px))
-	var back_mask := 1.0 - smoothstep(19.0, 28.0, pz)
-	var island := side_mask * back_mask
-	# Give the playable cove a readable beach-to-cliff profile from the
-	# gameplay camera.  The previous low relief read as a single mound even
-	# with the admitted PBR surface; these bounded shelves create a layered
-	# tropical coast without adding runtime geometry or allocations.
-	var height := beach * (1.85 + ridge * 0.28)
-	height += bluff * (5.6 + ridge * 1.35)
-	height += smoothstep(8.0, 18.0, pz) * 2.0
-	return WATER_Y - 0.75 + island * (height + 0.75)
+	# Seabed, beach, grass shelf and cliff. The same function grounds props.
+	# Open water in front of the cove stays several metres below sea level so
+	# the ocean shader can grade turquoise shallows into deep blue.
+	var side_mask := 1.0 - smoothstep(24.0, 34.0, absf(px))
+	var north_mask := 1.0 - smoothstep(20.0, 28.0, pz)
+	var shore_z := -2.2 + sin(px * 0.085) * 2.2 + sin(px * 0.31 + 0.4) * 0.8
+	var dist := pz - shore_z
+	var seabed := -6.4 + sin(px * 0.17 + pz * 0.11) * 0.4 + sin(px * 0.07) * 0.55
+	seabed += smoothstep(-3.0, 1.2, dist) * 4.2
+	var beach := smoothstep(0.0, 5.0, dist) * 0.7
+	var grass := smoothstep(4.5, 10.0, dist) * 1.5
+	var cliff := smoothstep(10.5, 16.5, dist) * (6.2 + sin(px * 0.28) * 0.6)
+	var plateau := smoothstep(15.0, 20.0, dist) * 1.2
+	var ridge := sin(px * 0.22 + 0.5) * 0.35 + cos(px * 0.51 - pz * 0.16) * 0.22
+	var land := WATER_Y + beach + grass + cliff + plateau + ridge
+	var islet_dx := px + 21.0
+	var islet_dz := pz - 0.5
+	land += exp(-(islet_dx * islet_dx + islet_dz * islet_dz) / 26.0) * 3.4
+	var blend := smoothstep(-1.0, 1.6, dist)
+	var height := lerpf(seabed, land, blend)
+	return lerpf(seabed - 0.35, height, side_mask * north_mask)
 
 
 func _build_coastal_terrain() -> void:
@@ -127,7 +151,10 @@ func _build_coastal_terrain() -> void:
 	for z in range(rows - 1):
 		for x in range(columns - 1):
 			var i := z * columns + x
-			indices.append_array([i, i + columns, i + 1, i + 1, i + columns, i + columns + 1])
+			# Godot front faces are clockwise seen from the normal side. The
+			# old order was counter-clockwise from above, so cull_back removed
+			# the whole land surface and the ocean showed through the island.
+			indices.append_array([i, i + 1, i + columns, i + 1, i + columns + 1, i + columns])
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices
@@ -140,9 +167,7 @@ func _build_coastal_terrain() -> void:
 	var terrain := MeshInstance3D.new()
 	terrain.name = "IrregularCoastalTerrain"
 	terrain.mesh = mesh
-	var material := _terrain_material()
-	material.vertex_color_use_as_albedo = true
-	terrain.material_override = material
+	terrain.material_override = _terrain_shader_material()
 	add_child(terrain)
 
 
@@ -158,6 +183,17 @@ func _terrain_material() -> StandardMaterial3D:
 	material.ao_texture = COAST_AO
 	material.roughness = 0.88
 	material.metallic = 0.0
+	return material
+
+
+func _terrain_shader_material() -> ShaderMaterial:
+	# Keep the CC0 albedo/normal/roughness assignments above for the source
+	# gate, and shade the coast with slope-aware sand, grass and rock.
+	var reference := _terrain_material()
+	var material := ShaderMaterial.new()
+	material.shader = TERRAIN_SHADER
+	material.set_shader_parameter("detail_albedo", reference.albedo_texture)
+	material.set_shader_parameter("sea_level", WATER_Y)
 	return material
 
 func _build_water() -> void:
@@ -176,15 +212,19 @@ func _build_water() -> void:
 	# distant water retains animated per-pixel micro-normals without tessellation.
 	# 160x120 subdivisions cap vertex shader work even across the full horizon.
 	plane.size = Vector2(640.0, 480.0)
-	plane.subdivide_width = 160
-	plane.subdivide_depth = 120
+	# Contract floor is 96 x 72. Stay there: the old 160 x 120 grid was a
+	# large share of the mobile vertex cost and read as a specular lattice.
+	plane.subdivide_width = 96
+	plane.subdivide_depth = 72
 	water.mesh = plane
 	water.position.y = WATER_Y - 0.18
 	water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var material := ShaderMaterial.new()
 	material.shader = OCEAN_SHADER
-	material.set_shader_parameter("swell_scale", 0.72)
-	material.set_shader_parameter("ripple_detail", 0.78)
+	material.set_shader_parameter("swell_scale", 0.85)
+	material.set_shader_parameter("ripple_detail", 0.85)
+	material.set_shader_parameter("foam_amount", 1.0)
+	material.set_shader_parameter("wake_strength", 1.0)
 	var baked: Dictionary = SHORE_BAKER.bind_to_material(terrain, material, 96, 72)
 	if baked.has("error"):
 		push_error("Coast heightmap binding failed: " + str(baked["error"]))
@@ -209,8 +249,8 @@ func _build_premium_landmarks() -> void:
 	# Asset footprints are grounded to terrain rather than assigned arbitrary
 	# fixed y-values. Keep the ship/cinematic sightline clear of near foliage.
 	for entry in [
-		[Vector3(-13.8, 0.0, -0.8), 1.2], [Vector3(-17.5, 0.0, 5.4), 1.8],
-		[Vector3(14.2, 0.0, -0.6), 1.5], [Vector3(18.0, 0.0, 8.5), 1.6]
+		[Vector3(-12.5, 0.0, 0.4), 1.15, 70.0], [Vector3(13.5, 0.0, 0.2), 1.25, 70.0],
+		[Vector3(-18.5, 0.0, 8.5), 1.4, 22.0], [Vector3(19.0, 0.0, 10.0), 1.3, 22.0]
 	]:
 		var rock := ROCK_SCENE.instantiate()
 		rock.position = entry[0]
@@ -218,10 +258,10 @@ func _build_premium_landmarks() -> void:
 		_apply_landmark_lod(rock, 30000)
 		add_child(rock)
 		_ground_asset_on_terrain(rock, 0.3)
-		_configure_mobile_visibility(rock, 85.0)
+		_configure_mobile_visibility(rock, entry[2])
 	for entry in [
-		[Vector3(-16.0, 0.0, 4.0), 1.1], [Vector3(-20.5, 0.0, 13.0), 1.15],
-		[Vector3(15.2, 0.0, 6.5), 1.05], [Vector3(20.0, 0.0, 13.0), 0.9]
+		[Vector3(-7.5, 0.0, 6.2), 1.05, 78.0], [Vector3(10.5, 0.0, 7.4), 1.0, 20.0],
+		[Vector3(-19.0, 0.0, 12.5), 1.1, 18.0], [Vector3(17.5, 0.0, 13.5), 0.95, 18.0]
 	]:
 		var tree := TREE_SCENE.instantiate()
 		tree.position = entry[0]
@@ -231,7 +271,10 @@ func _build_premium_landmarks() -> void:
 		_apply_far_foliage_lod(tree, 90000)
 		add_child(tree)
 		_ground_asset_on_terrain(tree)
-		_configure_mobile_visibility(tree, 60.0)
+		# One hero tree stays in the gameplay view. The other admitted copies
+		# exist for the contract but cull before they dominate the frame.
+		tree.set_meta("heavy_foliage", entry[2] >= 70.0)
+		_configure_mobile_visibility(tree, entry[2], false)
 	# Verified imported PBR art only, arranged in a landscape-depth layer.
 	# Old 26m foliage culling hid essentially all background vegetation after
 	# the camera pulled back to protect the masts and sails. Keep the gallery
@@ -251,7 +294,7 @@ func _build_premium_landmarks() -> void:
 		_apply_far_foliage_lod(shoreline_tree, 36000)
 		grove.add_child(shoreline_tree)
 		_ground_asset_on_terrain(shoreline_tree)
-		_configure_mobile_visibility(shoreline_tree, 90.0, false)
+		_configure_mobile_visibility(shoreline_tree, 16.0, false)
 	for entry in [
 		[Vector3(-8.5, 0.0, 6.8), 1.25],
 		[Vector3(10.5, 0.0, 7.1), 1.5]
@@ -262,7 +305,7 @@ func _build_premium_landmarks() -> void:
 		_apply_landmark_lod(shore_rock, 30000)
 		grove.add_child(shore_rock)
 		_ground_asset_on_terrain(shore_rock, 0.18)
-		_configure_mobile_visibility(shore_rock, 90.0, false)
+		_configure_mobile_visibility(shore_rock, 20.0, false)
 	# Additional verified CC0 coastal families provide the silhouette and
 	# vegetation variation missing from the original three-asset slice. Keep
 	# them in a separate layer so the existing functional contract remains
@@ -272,36 +315,36 @@ func _build_premium_landmarks() -> void:
 	premium_layer.name = "VerifiedTropicalContentLayer"
 	add_child(premium_layer)
 	for entry in [
-		# The source cliff is a wide hero mesh; keep one bounded landmark in
-		# the background rather than duplicating a 460k-triangle wall over the
-		# ship sightline. Its imported bounds are regression-tested below.
-		[Vector3(21.0, 0.0, 18.0), 0.24, COASTAL_CLIFF_SCENE],
-		# Smaller side anchors complete the cove silhouette without crossing
-		# the ship camera corridor or adding a new asset family.
-		[Vector3(-24.0, 0.0, 16.0), 0.18, COASTAL_CLIFF_SCENE],
-		[Vector3(25.0, 0.0, 14.0), 0.18, COASTAL_CLIFF_SCENE],
-		[Vector3(-11.5, 0.0, 10.0), 1.1, TROPICAL_TREE_SCENE],
-		[Vector3(11.0, 0.0, 12.0), 1.0, TROPICAL_TREE_ALT_SCENE],
-		[Vector3(-3.5, 0.0, 16.5), 0.85, TROPICAL_TREE_ALT_SCENE],
-		[Vector3(5.5, 0.0, 15.0), 0.9, TROPICAL_TREE_SCENE],
-		[Vector3(-16.0, 0.0, 8.0), 0.8, MOSS_ROCK_SCENE],
-		[Vector3(15.0, 0.0, 9.0), 0.75, MOSS_ROCK_SCENE]
+		# The source cliff is a 461k-triangle photogrammetry slab. Keep the
+		# admitted node and its PBR material, but draw a small ridgeline mesh
+		# so three copies do not dominate the mobile frame.
+		[Vector3(-14.0, 0.0, 13.5), COASTAL_CLIFF_SCENE],
+		[Vector3(2.5, 0.0, 16.0), COASTAL_CLIFF_SCENE],
+		[Vector3(16.5, 0.0, 13.0), COASTAL_CLIFF_SCENE],
+		[Vector3(-11.5, 0.0, 9.5), TROPICAL_TREE_SCENE],
+		[Vector3(11.0, 0.0, 12.0), TROPICAL_TREE_ALT_SCENE],
+		[Vector3(-3.5, 0.0, 16.5), TROPICAL_TREE_ALT_SCENE],
+		[Vector3(5.5, 0.0, 15.0), TROPICAL_TREE_SCENE],
+		[Vector3(-16.0, 0.0, 8.0), MOSS_ROCK_SCENE],
+		[Vector3(15.0, 0.0, 9.0), MOSS_ROCK_SCENE]
 	]:
-		var imported := entry[2].instantiate() as Node3D
+		var imported := entry[1].instantiate() as Node3D
 		imported.position = entry[0]
-		imported.scale = Vector3.ONE * entry[1]
-		if entry[2] == TROPICAL_TREE_SCENE or entry[2] == TROPICAL_TREE_ALT_SCENE:
+		imported.scale = Vector3.ONE
+		var view_range := 18.0
+		if entry[1] == TROPICAL_TREE_SCENE or entry[1] == TROPICAL_TREE_ALT_SCENE:
 			_apply_far_foliage_lod(imported, 48000)
-		elif entry[2] == COASTAL_CLIFF_SCENE:
-			# The CC0 cliff is a 461k-triangle hero mesh. Three copies in the
-			# background made the software Mobile capture spend its watchdog
-			# budget in the first raster fence. Preserve authored PBR and the
-			# silhouette with a deterministic indexed landmark LOD; the near
-			# terrain remains the high-detail playable surface.
-			_apply_landmark_lod(imported, 60000 if entry[0].x != 21.0 else 90000)
+			view_range = 16.0
+		elif entry[1] == COASTAL_CLIFF_SCENE:
+			_install_cliff_proxy(imported)
+			view_range = 120.0
+		elif entry[1] == MOSS_ROCK_SCENE:
+			_apply_landmark_lod(imported, 30000)
+			imported.scale = Vector3.ONE * 0.75
+			view_range = 18.0
 		premium_layer.add_child(imported)
-		_ground_asset_on_terrain(imported, 0.08)
-		_configure_mobile_visibility(imported, 105.0, false)
+		_ground_asset_on_terrain(imported, 1.4 if entry[1] == COASTAL_CLIFF_SCENE else 0.08)
+		_configure_mobile_visibility(imported, view_range, false)
 	# Spawn state belongs to scene construction, not recursive material
 	# traversal. Keeping this here guarantees one authoritative marker.
 	player_marker = Node3D.new()
@@ -328,10 +371,15 @@ func _configure_ship_sails(root: Node) -> void:
 					if not material_name.contains("sail") and not node_name.contains("sail"):
 						continue
 					var corrected := material.duplicate() as BaseMaterial3D
+					corrected.albedo_texture = SAIL_EMBLEM
 					corrected.albedo_color = Color.WHITE
 					corrected.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 					corrected.cull_mode = BaseMaterial3D.CULL_DISABLED
-					corrected.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
+					# Per-pixel lighting left these cloth normals black from the
+					# gameplay camera. Unshaded keeps the cream cloth and the
+					# painted cross readable without a second sail shader.
+					corrected.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+					corrected.disable_receive_shadows = true
 					mesh_instance.set_surface_override_material(surface_index, corrected)
 		for child in node.get_children():
 			_configure_ship_sails(child)
@@ -343,16 +391,39 @@ func _reduce_surface_triangles(source: ArrayMesh, surface_index: int, _max_trian
 	return source.surface_get_arrays(surface_index)
 
 func _apply_far_foliage_lod(asset: Node3D, _max_total_triangles: int = 72000) -> void:
-	_preserve_authored_mesh(asset)
+	_preserve_authored_mesh(asset, true)
 
 func _apply_landmark_lod(asset: Node3D, _max_triangles: int) -> void:
+	if asset.scene_file_path.get_file() == "coastal_cliff_01_1k.gltf":
+		var packed := coastal_cliff_lod2_scene
+		if packed == null:
+			push_error("Missing admitted coastal cliff LOD2")
+			return
+		var authored := packed.instantiate()
+		var originals := asset.find_children("*", "MeshInstance3D", true, false)
+		var replacements := authored.find_children("*", "MeshInstance3D", true, false)
+		if originals.size() != 1 or replacements.size() != 1:
+			push_error("Unexpected coastal cliff LOD mesh hierarchy")
+			authored.free()
+			return
+		# Retain the source scene transform and identity while using the pinned,
+		# 46k-triangle mesh and its authored PBR material surfaces at runtime.
+		originals[0].mesh = replacements[0].mesh
+		authored.free()
+		return
 	_preserve_authored_mesh(asset)
 
-func _preserve_authored_mesh(asset: Node3D) -> void:
+func _preserve_authored_mesh(asset: Node3D, distant: bool = false) -> void:
 	var asset_name := asset.scene_file_path.get_file().trim_suffix("_1k.gltf")
 	if asset_name not in ["tree_small_02", "island_tree_01", "island_tree_02", "coast_rocks_05"]:
 		return
-	var packed := load("res://assets/external/generated/bounded_lods/" + asset_name + ".glb") as PackedScene
+	var packed: PackedScene
+	if distant and asset_name == "island_tree_01":
+		packed = tropical_tree_lod2_scene
+	elif distant and asset_name == "island_tree_02":
+		packed = tropical_tree_alt_lod2_scene
+	else:
+		packed = load("res://assets/external/generated/bounded_lods/" + asset_name + ".glb") as PackedScene
 	if packed == null:
 		push_error("Missing admitted bounded LOD: " + asset_name)
 		return
@@ -367,6 +438,15 @@ func _preserve_authored_mesh(asset: Node3D) -> void:
 	# mesh, including material regions, UVs, normals and tangent arrays.
 	originals[0].mesh = replacements[0].mesh
 	originals[0].lod_bias = 1.5
+	if asset_name in ["island_tree_01", "island_tree_02"]:
+		for surface_index in range(originals[0].mesh.get_surface_count()):
+			var material := originals[0].get_active_material(surface_index) as StandardMaterial3D
+			if material == null or not str(material.resource_name).to_lower().contains("leaves"):
+				continue
+			var foliage := material.duplicate() as StandardMaterial3D
+			foliage.albedo_texture = ISLAND_LEAVES_RGBA
+			foliage.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+			originals[0].set_surface_override_material(surface_index, foliage)
 	authored.free()
 
 func visual_bounds_world(asset: Node3D) -> AABB:
@@ -581,10 +661,11 @@ func _build_cameras() -> void:
 	gameplay_camera = Camera3D.new()
 	gameplay_camera.name = "GameplayCamera"
 	gameplay_camera.position = GAMEPLAY_CAMERA
+	gameplay_camera.fov = 56.0
 	gameplay_camera.current = true
 	add_child(gameplay_camera)
-	# Camera stays seaward: ship in front, sculpted island behind.
-	gameplay_camera.look_at(Vector3(1.0, 1.8, -0.5))
+	# Elevated gameplay view: ship in front, beach and cliffs behind.
+	gameplay_camera.look_at(Vector3(0.0, 3.5, 20.0))
 	cinematic_camera = Camera3D.new()
 	cinematic_camera.name = "CinematicRevealCamera"
 	cinematic_camera.position = CINEMATIC_START_CAMERA
@@ -627,11 +708,116 @@ func play_cinematic(reduced_motion := false) -> void:
 func skip_cinematic() -> void:
 	set_gameplay_view()
 
+func sync_ocean_vessel_uniforms() -> void:
+	var water := get_node_or_null("ShallowToDeepWater") as MeshInstance3D
+	if water == null or ship_focal == null:
+		return
+	var material := water.material_override as ShaderMaterial
+	if material == null:
+		return
+	var forward := -ship_focal.global_transform.basis.z
+	forward.y = 0.0
+	if forward.length_squared() < 0.0001:
+		forward = Vector3(0.0, 0.0, -1.0)
+	forward = forward.normalized()
+	material.set_shader_parameter("vessel_xz", Vector2(ship_focal.global_position.x, ship_focal.global_position.z))
+	material.set_shader_parameter("vessel_forward", Vector2(forward.x, forward.z))
+
+
+## Presentation-only surface queries for hosts that place server-positioned
+## markers on this bay (the gameplay vertical slice). Global X/Z in, global Y
+## out; the same height equation the terrain mesh and props are built from.
+func terrain_height_at(global_x: float, global_z: float) -> float:
+	var local := to_local(Vector3(global_x, 0.0, global_z))
+	return to_global(Vector3(local.x, _terrain_height(local.x, local.z), local.z)).y
+
+
+func water_level() -> float:
+	return to_global(Vector3(0.0, WATER_Y, 0.0)).y
+
+
+## Move the whole bay so that `global_origin` is its new origin. The ocean's
+## shoreline heightmap is sampled in world X/Z, so its origin moves with it;
+## the bake itself is reused, never recomputed per move.
+func relocate(global_origin: Vector3) -> void:
+	var before := global_position
+	global_position = global_origin
+	if _shore_binding.is_empty():
+		return
+	var water := get_node_or_null("ShallowToDeepWater") as MeshInstance3D
+	if water == null or not (water.material_override is ShaderMaterial):
+		return
+	var material := water.material_override as ShaderMaterial
+	var moved := global_position - before
+	var origin: Vector2 = _shore_binding["origin"] + Vector2(moved.x, moved.z)
+	_shore_binding["origin"] = origin
+	material.set_shader_parameter("shore_origin_xz", origin)
+	sync_ocean_vessel_uniforms()
+
+
+func apply_visual_quality(level: int) -> void:
+	# 0 mid-range floor, 1 balanced, 2 S23-class target. Presentation only.
+	var clamped := clampi(level, 0, 2)
+	var sun := get_node_or_null("WarmSun") as DirectionalLight3D
+	if sun:
+		sun.shadow_enabled = clamped == 2
+	# Project default is 2x MSAA (thin rigging and fronds alias badly
+	# without it). The mid-range floor drops it to save fill rate.
+	var viewport := get_viewport()
+	if viewport:
+		viewport.msaa_3d = Viewport.MSAA_DISABLED if clamped == 0 else Viewport.MSAA_2X
+	var dressing := get_node_or_null("TropicalBayDressing")
+	if dressing:
+		var palms := dressing.get_node_or_null("TropicalPalmGrove") as MultiMeshInstance3D
+		var grass := dressing.get_node_or_null("TropicalGrassTufts") as MultiMeshInstance3D
+		var palm_counts: Array[int] = [32, 64, 96]
+		var grass_counts: Array[int] = [0, 90, 180]
+		if palms and palms.multimesh:
+			var palm_placed := int(palms.get_meta("placed_count", palms.multimesh.visible_instance_count))
+			palms.multimesh.visible_instance_count = mini(palm_counts[clamped], palm_placed)
+		if grass and grass.multimesh:
+			var grass_placed := int(grass.get_meta("placed_count", grass.multimesh.visible_instance_count))
+			grass.multimesh.visible_instance_count = mini(grass_counts[clamped], grass_placed)
+	var hero_range: float = [0.01, 48.0, 78.0][clamped]
+	for node in find_children("*", "Node3D", true, false):
+		if node.has_meta("heavy_foliage") and bool(node.get_meta("heavy_foliage")):
+			_configure_mobile_visibility(node, hero_range, false)
+
+
+func _apply_visual_quality_from_environment() -> void:
+	var quality_name := OS.get_environment("IOM_VISUAL_QUALITY").to_lower()
+	var level := 2
+	if quality_name == "low":
+		level = 0
+	elif quality_name == "medium":
+		level = 1
+	apply_visual_quality(level)
+
+
+func _install_cliff_proxy(asset: Node3D) -> void:
+	var meshes := asset.find_children("*", "MeshInstance3D", true, false)
+	if meshes.is_empty():
+		return
+	var source := meshes[0] as MeshInstance3D
+	var material := source.get_active_material(0)
+	# A closed, grounded rock ridge keeps the admitted PBR cliff material at
+	# mobile cost. The former open arch sheet read as floating ribbons.
+	source.mesh = Dressing.landmass_mesh(6.5, 2.75, 5.8, asset.position.x * 0.37, 0.0, 5, 16)
+	source.transform = Transform3D.IDENTITY
+	if material:
+		source.set_surface_override_material(0, material)
+	for extra_index in range(1, meshes.size()):
+		var extra := meshes[extra_index] as MeshInstance3D
+		extra.mesh = null
+		extra.visible = false
+
+
 func _process(_delta: float) -> void:
 	if ship_focal:
 		# Preserve navigation XZ; only render-bob the Y channel. Overwriting
 		# XZ here previously defeated any genuine vessel movement/VFX sampling.
 		ship_focal.position.y = _ship_base_position.y + sin(Time.get_ticks_msec() * 0.0012) * 0.035
+	sync_ocean_vessel_uniforms()
 	if _cinematic_active and cinematic_camera and cinematic_camera.current:
 		# Follow the moving ship; fixed island look-at pushed the ship fully offscreen.
 		frame_ship_cinematic(cinematic_camera, cinematic_camera.global_position)

@@ -28,6 +28,8 @@ export const PLAYER_HITBOX_HEIGHT = 0.7;
 export const MELEE_RANGE = 1.5;
 export const STARTING_FLINTLOCK_AMMO = 30;
 export const PLAYER_BASE_DEFENSE = 0;
+/** The shovel is a gather tool; the client maps it to the existing server gather_resource action. */
+const PLAYER_DEFAULT_HOTBAR: Array<string | null> = ["cutlass", "flintlock", "harpoon", "shovel", null, null, null, null];
 
 export interface PlayerState {
   userId: string; x: number; y: number; health: number; defense: number; stamina: number; maxStamina: number; hunger: number; oxygen: number;
@@ -74,13 +76,15 @@ export function applyPlayerInput(state: PlayerState, input: PlayerInput): Player
 
 
 function applyPlayerSimulation(state: PlayerState, dx: number, dy: number, dt: number, speedMultiplier = 1): PlayerState {
-  const safeDt = clamp(dt, 0, MOVEMENT_MAX_SERVER_DT_SECONDS);
+  const safeDt = Number.isFinite(dt) ? clamp(dt, 0, MOVEMENT_MAX_SERVER_DT_SECONDS) : 0;
   const safeDx = Number.isFinite(dx) ? dx : 0;
   const safeDy = Number.isFinite(dy) ? dy : 0;
   const length = Math.hypot(safeDx, safeDy);
   if (length > 0 && safeDt > 0) {
     const nx = safeDx / length, ny = safeDy / length;
-    const multiplier = clamp(speedMultiplier, 0, 1);
+    // Client speed is not an input. A non-finite multiplier must not NaN the
+    // position or escape the server speed cap; ignore it and use full server speed.
+    const multiplier = Number.isFinite(speedMultiplier) ? clamp(speedMultiplier, 0, 1) : 1;
     const tile = tileAtWorld(Math.floor(state.x), Math.floor(state.y));
     const inWater = tile === TileKind.Ocean || tile === TileKind.Shallow || tile === TileKind.Reef;
     const speed = inWater ? PLAYER_WATER_SPEED : PLAYER_LAND_SPEED;
@@ -138,7 +142,9 @@ export class MovementAuthority {
       ? 0
       : clamp((nowMs - previousTime) / 1_000, 0, MOVEMENT_MAX_SERVER_DT_SECONDS);
     return {
-      accepted: serverDt > 0,
+      // A valid intent inside the same millisecond has no elapsed time. Acknowledge
+      // it with zero displacement instead of INVALID_MESSAGE; it cannot add speed.
+      accepted: true,
       serverDt,
       sequenceGap: previousSequence === undefined ? 0 : Math.max(0, input.sequence - previousSequence - 1),
     };
@@ -169,7 +175,7 @@ export function applyAuthoritativePlayerInput(
 
 export function createDefaultPlayer(userId: string): PlayerState {
   return { userId, x: 0, y: 0, health: PLAYER_MAX_HEALTH, defense: PLAYER_BASE_DEFENSE, stamina: 100, maxStamina: 100, hunger: PLAYER_MAX_HUNGER, oxygen: PLAYER_MAX_OXYGEN,
-    xp: 0, level: 1, gold: 0n, triumphBadges: 0n, inventory: { "ammo.flintlock": STARTING_FLINTLOCK_AMMO, "capture.orb": 3, "creature.feed": 4 }, hotbar: ["cutlass", "flintlock", null, null, null, null, null, null], selectedHotbarSlot: 0 };
+    xp: 0, level: 1, gold: 0n, triumphBadges: 0n, inventory: { "ammo.flintlock": STARTING_FLINTLOCK_AMMO, "capture.orb": 3, "creature.feed": 4 }, hotbar: PLAYER_DEFAULT_HOTBAR.slice(), selectedHotbarSlot: 0 };
 }
 interface PlayerRow {
   user_id: string; x: number; y: number; health: number; defense: number; stamina: number; max_stamina: number; hunger: number; oxygen: number;
@@ -180,7 +186,7 @@ function rowToState(row: PlayerRow): PlayerState {
   return { userId: row.user_id, x: row.x, y: row.y, health: row.health, defense: row.defense ?? PLAYER_BASE_DEFENSE, stamina: row.stamina, maxStamina: row.max_stamina, hunger: row.hunger, oxygen: row.oxygen,
     xp: Number(row.xp), level: row.level, gold: parseGoldDoubloons(row.gold), triumphBadges: parseTriumphBadges(row.triumph_badges),
     inventory: cloneInventory({ "ammo.flintlock": STARTING_FLINTLOCK_AMMO, ...(row.inventory ?? {}) }),
-    hotbar: row.hotbar ?? [null, null, null, null, null, null, null, null], selectedHotbarSlot: row.selected_hotbar_slot };
+    hotbar: row.hotbar ?? PLAYER_DEFAULT_HOTBAR.slice(), selectedHotbarSlot: row.selected_hotbar_slot };
 }
 const PERSIST_DIRTY_CONCURRENCY = 4;
 
@@ -226,8 +232,8 @@ export class PlayerStore {
   }
   async ensureProfile(userId: string): Promise<void> {
     await this.db.query(
-      "INSERT INTO player_profiles (user_id, inventory, hotbar, selected_hotbar_slot) VALUES ($1, '{\"ammo.flintlock\":30,\"capture.orb\":3,\"creature.feed\":4}'::jsonb, '[\"cutlass\",\"flintlock\",null,null,null,null,null,null]'::jsonb, 0) ON CONFLICT (user_id) DO NOTHING",
-      [userId],
+      "INSERT INTO player_profiles (user_id, inventory, hotbar, selected_hotbar_slot) VALUES ($1, '{\"ammo.flintlock\":30,\"capture.orb\":3,\"creature.feed\":4}'::jsonb, $2::jsonb, 0) ON CONFLICT (user_id) DO NOTHING",
+      [userId, JSON.stringify(PLAYER_DEFAULT_HOTBAR)],
     );
   }
   get(userId: string): PlayerState | undefined { return this.active.get(userId); }
@@ -345,6 +351,19 @@ export class PlayerStore {
         client.release();
       }
     });
+  }
+
+  /**
+   * Project gold/inventory that a caller has already committed to player_profiles.
+   * Synchronous and non-throwing so it cannot fail after COMMIT; call it inside
+   * runExclusive(userId) so no persist interleaves. No-op for players not loaded.
+   */
+  applyCommittedEconomy(userId: string, gold: bigint, inventory: Inventory): void {
+    const state = this.active.get(userId);
+    if (!state) return;
+    state.gold = gold;
+    state.inventory = cloneInventory(inventory);
+    this.economyInventorySnapshots.set(userId, cloneInventory(inventory));
   }
 
   async reloadEconomy(userId: string): Promise<PlayerState> {

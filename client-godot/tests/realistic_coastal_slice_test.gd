@@ -4,6 +4,13 @@ func _init() -> void:
 	call_deferred("run")
 
 func run() -> void:
+	# Pin the viewport to the project's 1280x720 window contract so the
+	# projected safe-frame checks run against the same frame in headless
+	# and windowed runs. Assertions are unchanged.
+	root.content_scale_size = Vector2i(1280, 720)
+	root.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+	root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
+	root.size = Vector2i(1280, 720)
 	var scene: Node3D = load("res://scenes/realistic_coastal_slice.tscn").instantiate()
 	root.add_child(scene)
 	await process_frame
@@ -22,7 +29,9 @@ func run() -> void:
 			tree_count += 1
 		if child.name == "HarbourShipFocalPoint":
 			ship_count += 1
-	var ok := terrain != null and terrain.mesh != null and terrain.mesh.get_surface_count() == 1
+	var ok := _check(root.get_visible_rect().size == Vector2(1280, 720),
+		"viewport pin applied (1280x720)")
+	ok = ok and terrain != null and terrain.mesh != null and terrain.mesh.get_surface_count() == 1
 	ok = _check(water != null and gameplay != null and cinematic != null, "contract line 26") and ok
 	var depth_layer := scene.get_node_or_null("CoastalPBRDepthLayer")
 	ok = _check(rock_count == 4 and tree_count == 4 and ship_count == 1 and gameplay.current, "contract line 28") and ok
@@ -70,6 +79,13 @@ func run() -> void:
 		for child in premium_layer.get_children():
 			if child.scene_file_path.ends_with("coastal_cliff_01_1k.gltf"):
 				cliff_count += 1
+				var cliff_mesh := child.get_child(0) as MeshInstance3D
+				var cliff_triangles := 0
+				if cliff_mesh != null and cliff_mesh.mesh != null:
+					for surface_index in range(cliff_mesh.mesh.get_surface_count()):
+						var indices: PackedInt32Array = cliff_mesh.mesh.surface_get_arrays(surface_index)[Mesh.ARRAY_INDEX]
+						cliff_triangles += indices.size() / 3
+				ok = _check(cliff_triangles > 0 and cliff_triangles <= 60000, "cliff runtime LOD budget") and ok
 				var cliff_bounds: AABB = scene.visual_bounds_world(child)
 				# Imported cliff bounds must remain a background landmark, not a
 				# camera-spanning occluder or a second terrain wall.
@@ -79,13 +95,26 @@ func run() -> void:
 		if premium_layer:
 			for child in premium_layer.get_children():
 				if child.scene_file_path.ends_with("island_tree_01_1k.gltf") or child.scene_file_path.ends_with("island_tree_02_1k.gltf"):
-					var foliage_mesh := child.get_child(0).mesh as ArrayMesh
+					var foliage_node: MeshInstance3D = null
+					if child.get_child_count() > 0:
+						foliage_node = child.get_child(0) as MeshInstance3D
+					var foliage_mesh: ArrayMesh = null
+					if foliage_node != null:
+						foliage_mesh = foliage_node.mesh as ArrayMesh
 					ok = _check(foliage_mesh != null and foliage_mesh.get_surface_count() == 3, "contract line 83") and ok
+					if foliage_mesh == null:
+						continue
 					var foliage_triangles := 0
+					var leaf_alpha_verified := false
 					for surface_index in range(foliage_mesh.get_surface_count()):
 						var indices: PackedInt32Array = foliage_mesh.surface_get_arrays(surface_index)[Mesh.ARRAY_INDEX]
 						foliage_triangles += indices.size() / 3
-					ok = _check(foliage_triangles <= 72000, "contract line 88") and ok
+						var material := foliage_node.get_active_material(surface_index) as BaseMaterial3D
+						if material != null and str(material.resource_name).contains("leaves") and material.albedo_texture != null:
+							var leaf_image := material.albedo_texture.get_image()
+							leaf_alpha_verified = leaf_image != null and leaf_image.detect_alpha() != Image.ALPHA_NONE
+					ok = _check(foliage_triangles > 0 and foliage_triangles < 15000, "distant foliage LOD budget") and ok
+					ok = _check(leaf_alpha_verified, "distant foliage has real albedo alpha") and ok
 	# Every visible imported landmark keeps its authored materials while using
 	# a deterministic triangle cap. This guards the capture watchdog regression
 	# without allowing a bare placeholder or an unbounded source mesh back in.
@@ -148,6 +177,8 @@ func run() -> void:
 	ok = _check(gameplay.position.z < scene.ship_focal.position.z - 5.0, "contract line 148") and ok
 	scene.skip_cinematic()
 	ok = _check(gameplay.current and not scene._cinematic_active, "contract line 150") and ok
+	ok = _check(terrain != null and _front_faces_point_up(terrain.mesh),
+		"terrain front faces (clockwise) point up, so cull_back keeps the land") and ok
 	if not ok:
 		push_error("Realistic coastal slice contract failed")
 	print("Realistic coastal slice test: %s" % ("PASS" if ok else "FAIL"))
@@ -157,3 +188,23 @@ func _check(condition: bool, label: String) -> bool:
 	if not condition:
 		printerr("FAILED: " + label)
 	return condition
+
+# Godot treats clockwise triangles as front faces. For a clockwise triangle
+# (a, b, c) the outward normal is (c - a) x (b - a). A heightfield seen from
+# above must face +Y, or cull_back hides the land and the ocean shows through.
+func _front_faces_point_up(mesh: Mesh) -> bool:
+	if mesh == null or mesh.get_surface_count() == 0:
+		return false
+	var arrays := mesh.surface_get_arrays(0)
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	if indices.is_empty():
+		return false
+	for t in range(0, indices.size(), 3):
+		var a := vertices[indices[t]]
+		var b := vertices[indices[t + 1]]
+		var c := vertices[indices[t + 2]]
+		if (c - a).cross(b - a).y <= 0.0:
+			printerr("terrain triangle %d is back-facing from above" % (t / 3))
+			return false
+	return true

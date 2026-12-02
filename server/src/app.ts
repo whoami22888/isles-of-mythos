@@ -8,12 +8,21 @@ import type { WebSocket } from "ws";
 import type { Pool } from "pg";
 import { config } from "./config.js";
 import { recordHttpRequest, recordTick, renderPrometheusMetrics, setActivePlayers, setDatabaseUp, setWebSocketAuthenticated, setWebSocketConnections } from "./metrics.js";
+import { AUTHORITATIVE_SIMULATION_TICK_MS, nextAuthoritativeTickDelayMs } from "./simulation-cadence.js";
 import { createDbPool } from "./db.js";
-import { registerAuthRoutes } from "./auth.js";
+import { isGameplayAccessToken, registerAuthRoutes, verifyGameplayRequest } from "./auth.js";
 import { registerCreatureResearchRoutes } from "./creature-research-routes.js";
+import { registerDailyObjectiveRoutes } from "./daily-objectives.js";
+import { registerCitadelRoutes } from "./citadel.js";
+import { registerMythosCompanionRoutes } from "./mythos-companion.js";
+import { registerExpeditionRoutes } from "./expeditions.js";
+import { registerGuildObjectiveRoutes } from "./guild-objectives.js";
+import { registerPurchaseRoutes } from "./economy/purchase_handler.js";
+import { registerNpcCrewRoutes } from "./economy/npc_crew_store.js";
 import { log } from "./logger.js";
 import { parseClientMessage, type ServerMessage } from "./protocol.js";
-import { PlayerStore, serializePlayerState } from "./player.js";
+import { PLAYER_MAX_HEALTH, PlayerStore, serializePlayerState } from "./player.js";
+import { applyAuthoritativeRespawn, hasSpawnGrace, nextRespawnAt, safeSpawnPoint, SPAWN_GRACE_MS } from "./player-respawn.js";
 import { WorldChunkCache } from "./world.js";
 import { createWorldResourceVisibilityBatcher } from "./world-resource-visibility.js";
 import { SHOP_ITEMS, calculatePurchase, getShopItem, serializeShopItem } from "./shop.js";
@@ -32,6 +41,7 @@ import { ShipInventoryStore } from "./ship-inventory.js";
 import { GuildStore } from "./guild.js";
 import { ArmyStore } from "./army.js";
 import { RealmStore } from "./realm.js";
+import { runRealmAiTickOnce, startRealmAiScheduler, type RealmAiScheduler } from "./realm-ai-scheduler.js";
 import { InvasionStore } from "./invasion.js";
 import { SocialStore } from "./social.js";
 import { AuctionStore } from "./auction.js";
@@ -41,8 +51,13 @@ import { TerritorySeasonStore } from "./territory-seasons.js";
 import { registerFrontendRoutes } from "./frontend.js";
 import { resolve } from "node:path";
 import { AntiCheatService } from "./anti-cheat.js";
+import { PostgresAntiCheatEvidenceSink } from "./anti-cheat-evidence-store.js";
+import { RedisAntiCheatStateStore } from "./anti-cheat-store.js";
 import { createMutationTiming, measureMutationStage, runTimedMutation, type MutationTiming, type MutationTimingSnapshot } from "./mutation-timing.js";
 import { runReplayableRequest, type RequestDuplicateOutcome } from "./request-coordinator.js";
+import { connectRedisBufferClient, RedisWriteBackBuffer, runWithOptionalRequestLock } from "./storage/redis_buffer.js";
+import { BACKLOG_CLOSE_CODE, BACKLOG_CLOSE_REASON, MessageBacklogGuard, reportMessageFailure } from "./ws-backlog.js";
+import { buildCreatureSnapshotFrames, CreatureTooLargeError } from "./creature-snapshot.js";
 
 function errorCode(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
@@ -50,6 +65,24 @@ function errorCode(error: unknown, fallback: string): string {
 
 function send(socket: WebSocket, message: ServerMessage): void {
   if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message, (_key, value: unknown) => typeof value === "bigint" ? value.toString() : value));
+}
+
+// MYTHOS-NET-05: creature snapshots are bounded and paginated (see creature-snapshot.ts).
+// Frames are sent synchronously and consecutively so pages of one snapshot never interleave.
+let creatureSnapshotSequence = 0;
+function sendCreatureSnapshot(socket: WebSocket, ownedCreatures: readonly unknown[]): void {
+  creatureSnapshotSequence = (creatureSnapshotSequence + 1) % Number.MAX_SAFE_INTEGER;
+  let frames: ReturnType<typeof buildCreatureSnapshotFrames>;
+  try {
+    frames = buildCreatureSnapshotFrames(ownedCreatures, creatureSnapshotSequence);
+  } catch (error) {
+    if (!(error instanceof CreatureTooLargeError)) throw error;
+    // Corrupt source row: explicit rejection, no partial snapshot, no identifiers logged.
+    log("creature_snapshot_rejected", { bytes: error.bytes, maxBytes: error.maxBytes, total: ownedCreatures.length });
+    send(socket, { type: "error", code: "INTERNAL_SERVER_ERROR" });
+    return;
+  }
+  for (const frame of frames) send(socket, frame);
 }
 
 const SLOW_MUTATION_THRESHOLD_MS = 50;
@@ -70,6 +103,10 @@ function emitSlowMutation(action: string, snapshot: MutationTimingSnapshot, db: 
     dbPoolWaiting: db.waitingCount,
     dbPoolTotal: db.totalCount,
     dbPoolIdle: db.idleCount,
+    diagnosticTraceId: snapshot.diagnostic?.traceId ?? null,
+    backendPid: snapshot.diagnostic?.backendPid ?? null,
+    commitEventLoopActiveMs: snapshot.diagnostic?.commitEventLoopActiveMs ?? null,
+    commitEventLoopIdleMs: snapshot.diagnostic?.commitEventLoopIdleMs ?? null,
   });
 }
 
@@ -95,6 +132,18 @@ export interface BuildAppOptions {
   db?: Pool;
   clientDistDir?: string;
   antiCheat?: AntiCheatService;
+  /** Realm AI tick interval in ms; 0 disables. Defaults to config.realmAiTickMs (REALM_AI_TICK_MS). */
+  realmAiTickMs?: number;
+  /** Max wait for an in-flight realm AI tick on shutdown before it is aborted (default 10 s, capped at 10 s). */
+  realmAiDrainTimeoutMs?: number;
+  /** When set (and no `antiCheat` is injected), detection windows are shared across instances through Redis. */
+  antiCheatRedisUrl?: string;
+  /** When true (and no `antiCheat` is injected), anti-cheat evidence is persisted to PostgreSQL. */
+  persistAntiCheatEvidence?: boolean;
+  /** Injected write-back buffer (tests). When omitted, `sessionBufferRedisUrl` creates one. */
+  sessionBuffer?: RedisWriteBackBuffer;
+  /** When set (and no `sessionBuffer` is injected), ephemeral request locks and session write-back use Redis. */
+  sessionBufferRedisUrl?: string;
 }
 
 export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyInstance> {
@@ -118,16 +167,66 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   const worldEvents = new WorldEventCoordinator(db, (userId) => players.get(userId)?.level);
   const endgame = new EndgameStore(db);
   const territorySeasons = new TerritorySeasonStore(db);
-  const antiCheat = options.antiCheat ?? new AntiCheatService();
-  const logAntiCheatEvidence = (event: ReturnType<AntiCheatService["record"]> | null): void => {
-    if (!event) return;
-    log("anti_cheat_event", {
-      type: event.type,
-      severity: event.severity,
-      timestampMs: event.timestampMs,
-      evidence: event.evidence,
-      suspicion: event.suspicion,
+  const ownsAntiCheat = options.antiCheat === undefined;
+  const antiCheat = options.antiCheat ?? new AntiCheatService({
+    store: options.antiCheatRedisUrl ? new RedisAntiCheatStateStore({ url: options.antiCheatRedisUrl }) : undefined,
+    sink: options.persistAntiCheatEvidence ? new PostgresAntiCheatEvidenceSink(db) : undefined,
+  });
+
+  const ownsSessionBuffer = options.sessionBuffer === undefined && Boolean(options.sessionBufferRedisUrl);
+  const sessionBuffer = options.sessionBuffer ?? (options.sessionBufferRedisUrl
+    ? new RedisWriteBackBuffer({
+      redis: connectRedisBufferClient(options.sessionBufferRedisUrl),
+      ownsRedis: true,
+      flushToPostgres: async (userId, state) => {
+        const player = players.get(userId);
+        if (!player) return;
+        if (state.x !== undefined) player.x = state.x;
+        if (state.y !== undefined) player.y = state.y;
+        if (state.health !== undefined) player.health = state.health;
+        players.markDirty(userId);
+        await players.persistDirty();
+      },
+    })
+    : undefined);
+  sessionBuffer?.start();
+  // A Redis lock collision means the same request is still running elsewhere. That
+  // rejection is transient, so it is never stored as the replayed outcome; a retry
+  // after the original completes must receive the original result.
+  const lockDuplicateResponses = new WeakSet<ServerMessage>();
+  const lockDuplicate = (): ServerMessage => {
+    const response: ServerMessage = { type: "error", code: "REQUEST_DUPLICATE" };
+    lockDuplicateResponses.add(response);
+    return response;
+  };
+  const isReplayable = (response: ServerMessage): boolean => !lockDuplicateResponses.has(response);
+  const bufferSession = (userId: string): void => {
+    if (!sessionBuffer) return;
+    const player = players.get(userId);
+    if (!player) return;
+    void sessionBuffer.bufferSessionState(userId, { x: player.x, y: player.y, health: player.health }).catch((error) => {
+      log("session_buffer_failed", { message: error instanceof Error ? error.message : String(error) });
     });
+  };
+  // Anti-cheat observation is diagnostic and never gates a gameplay mutation: hard validity checks run in the
+  // authoritative handlers/transactions. Observations are therefore fire-and-forget so a slow or failed
+  // detection store can neither delay nor change the outcome of an action.
+  const logAntiCheatEvidence = (pending: Promise<Awaited<ReturnType<AntiCheatService["record"]>> | null>): void => {
+    void pending.then(
+      (event) => {
+        if (!event) return;
+        log("anti_cheat_event", {
+          type: event.type,
+          severity: event.severity,
+          timestampMs: event.timestampMs,
+          evidence: event.evidence,
+          suspicion: event.suspicion,
+        });
+      },
+      (error: unknown) => {
+        log("anti_cheat_observe_failed", { message: error instanceof Error ? error.message : String(error) });
+      },
+    );
   };
   const recordInventoryMutationRejection = (userId: string, action: string, reason: string): void => {
     logAntiCheatEvidence(antiCheat.observeRejectedAction(userId, "INVENTORY_MUTATION_REJECTED", { action, reason }));
@@ -198,6 +297,9 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   const dodgeCooldowns = new Map<string, number>();
   const blocking = new Set<string>();
   const invulnerableUntil = new Map<string, number>();
+  const spawnGraceUntil = new Map<string, number>();
+  const respawnAt = new Map<string, number>();
+  const safeSpawn = safeSpawnPoint();
   const playerStatuses = new Map<string, StatusEffect[]>();
   const combatActivationNextAt = new Map<string, number>();
   const combatReplay = new CombatReplayCache<Extract<ServerMessage, { type: "combat_result" }>>();
@@ -276,8 +378,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     }
     const previous = pendingCreatureOperations.get(userId) ?? Promise.resolve();
     const task = previous.catch(() => undefined).then(async () => {
-      const response = await operation();
-      creatureReplay.remember(userId, requestId, fingerprint, response);
+      const response = await runWithOptionalRequestLock(sessionBuffer, requestId, operation, lockDuplicate, userId);
+      if (isReplayable(response)) creatureReplay.remember(userId, requestId, fingerprint, response);
       return response;
     });
     const drain = task.then(() => undefined, () => undefined);
@@ -303,9 +405,10 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       userId,
       requestId,
       fingerprint,
-      operation,
+      () => runWithOptionalRequestLock(sessionBuffer, requestId, operation, lockDuplicate, userId),
       { type: "error", code: "INVALID_MESSAGE" },
       (outcome) => recordRequestDuplicate(userId, outcome),
+      isReplayable,
     );
   }
 
@@ -330,8 +433,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       recordRequestDuplicate(userId, "COALESCED");
       return existing;
     }
-    const task = Promise.resolve().then(operation).then((response) => {
-      baseReplay.remember(userId, requestId, fingerprint, response);
+    const task = Promise.resolve().then(() => runWithOptionalRequestLock(sessionBuffer, requestId, operation, lockDuplicate, userId)).then((response) => {
+      if (isReplayable(response)) baseReplay.remember(userId, requestId, fingerprint, response);
       return response;
     });
     pendingBaseRequests.set(key, task);
@@ -361,9 +464,32 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
         player.health = result.health;
         players.markDirty(userId);
         for (const socket of userSockets.get(userId) ?? []) send(socket, { type: "player_state", state: serializePlayerState(player) });
+        bufferSession(userId);
       }
       if (result.statuses.length === 0) playerStatuses.delete(userId);
       else playerStatuses.set(userId, result.statuses);
+    }
+  }
+
+  function grantSpawnGrace(userId: string, now: number): void {
+    spawnGraceUntil.set(userId, now + SPAWN_GRACE_MS);
+  }
+
+  function isFreshSpawn(state: { x: number; y: number; health: number; xp: number; level: number }): boolean {
+    return state.level <= 1 && state.xp <= 0 && state.health >= PLAYER_MAX_HEALTH
+      && Math.abs(state.x) <= 0.01 && Math.abs(state.y) <= 0.01;
+  }
+
+  function performRespawn(userId: string, now: number): void {
+    const player = players.get(userId);
+    if (!player) return;
+    applyAuthoritativeRespawn(player, safeSpawn);
+    players.markDirty(userId);
+    playerStatuses.delete(userId);
+    respawnAt.delete(userId);
+    grantSpawnGrace(userId, now);
+    for (const socket of userSockets.get(userId) ?? []) {
+      send(socket, { type: "player_state", state: serializePlayerState(player) });
     }
   }
 
@@ -404,10 +530,13 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   let auctionTick: ReturnType<typeof setInterval> | undefined;
   let endgameTick: ReturnType<typeof setInterval> | undefined;
   let territorySeasonTick: ReturnType<typeof setInterval> | undefined;
+  let realmAiScheduler: RealmAiScheduler | undefined;
   let worldEventTick: ReturnType<typeof setInterval> | undefined;
-  let combatTick: ReturnType<typeof setInterval> | undefined;
+  let simulationTimer: ReturnType<typeof setTimeout> | undefined;
   let persistenceTick: ReturnType<typeof setInterval> | undefined;
-  const COMBAT_TICK_INTERVAL_MS = 33; // ~30 Hz, within the authoritative 30–60 Hz combat range.
+  let nextSimulationDeadlineNs = 0n;
+  // Worker step speed is defined against this legacy 250 ms baseline and scaled
+  // by the 50 ms authoritative step, so units per second stay the same.
   const BASE_SIMULATION_TICK_MS = 250;
 
   app.addHook("onListen", () => {
@@ -445,12 +574,13 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   worldEventTick.unref();
   endgameTick.unref();
   territorySeasonTick.unref();
+  { const realmAiIntervalMs = options.realmAiTickMs ?? config.realmAiTickMs; realmAiScheduler = startRealmAiScheduler({ intervalMs: realmAiIntervalMs, run: (signal) => runRealmAiTickOnce(db, realms, realmAiIntervalMs, signal), log, drainTimeoutMs: options.realmAiDrainTimeoutMs }); }
   survivalTick.unref();
 
-  combatTick = setInterval(() => {
+  const runAuthoritativeSimulationTick = (): void => {
     const tickStartedAt = process.hrtime.bigint();
     const now = Date.now();
-    tickPlayerStatuses(COMBAT_TICK_INTERVAL_MS);
+    tickPlayerStatuses(AUTHORITATIVE_SIMULATION_TICK_MS);
 
     if (capturedWorldCreaturesLoaded) {
     for (const [connectedUserId, nextActivationAt] of combatActivationNextAt) {
@@ -491,7 +621,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
         for (const socket of userSockets.get(projectile.ownerUserId) ?? []) send(socket, missedResult);
         continue;
       }
-      const outcome = advanceProjectile(projectile, target, COMBAT_TICK_INTERVAL_MS / 1000, now);
+      const outcome = advanceProjectile(projectile, target, AUTHORITATIVE_SIMULATION_TICK_MS / 1000, now);
       if (outcome === "flying") continue;
       projectiles.delete(projectileId);
       pendingCombatRequests.delete(replayKey);
@@ -519,7 +649,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       }
     }
     for (const [targetId, target] of combatTargets) {
-      tickStatuses(target, COMBAT_TICK_INTERVAL_MS);
+      tickStatuses(target, AUTHORITATIVE_SIMULATION_TICK_MS);
       if (target.health <= 0) {
         target.aiState = "dead";
         combatTargets.delete(targetId);
@@ -528,7 +658,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     }
     for (const connectedUserId of userSockets.keys()) {
       const player = players.get(connectedUserId);
-      if (player) creatures.tickAi(connectedUserId, player, COMBAT_TICK_INTERVAL_MS);
+      if (player) creatures.tickAi(connectedUserId, player, AUTHORITATIVE_SIMULATION_TICK_MS);
       const base = bases.get(connectedUserId);
       if (!base) continue;
       for (const worker of base.workers) {
@@ -539,7 +669,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
         const dx = waypoint.x - creature.x;
         const dy = waypoint.y - creature.y;
         const distance = Math.hypot(dx, dy);
-        const step = Math.min(distance, 0.375 * (COMBAT_TICK_INTERVAL_MS / BASE_SIMULATION_TICK_MS));
+        const step = Math.min(distance, 0.375 * (AUTHORITATIVE_SIMULATION_TICK_MS / BASE_SIMULATION_TICK_MS));
         if (step > 0) {
           creatures.moveWorker(
             connectedUserId,
@@ -552,22 +682,23 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     }
     const candidates = [...userSockets.keys()].flatMap((userId) => {
       const state = players.get(userId);
-      return state && state.health > 0 ? [{ userId, x: state.x, y: state.y }] : [];
+      if (!state || state.health <= 0 || hasSpawnGrace(spawnGraceUntil.get(userId), now)) return [];
+      return [{ userId, x: state.x, y: state.y }];
     });
     for (const target of combatTargets.values()) {
-      const ai = tickCreatureAi(target, candidates, now, COMBAT_TICK_INTERVAL_MS);
+      const ai = tickCreatureAi(target, candidates, now, AUTHORITATIVE_SIMULATION_TICK_MS);
       const userId = ai.targetUserId;
       if (!userId || target.health <= 0) continue;
       const targetPlayer = players.get(userId);
       if (!targetPlayer || targetPlayer.health <= 0) continue;
       if (ai.state === "chase") {
-        const step = target.speed * (COMBAT_TICK_INTERVAL_MS / 1000);
+        const step = target.speed * (AUTHORITATIVE_SIMULATION_TICK_MS / 1000);
         target.x += ai.moveX * step;
         target.y += ai.moveY * step;
       }
       if (ai.state === "attack" && distance(target, targetPlayer) <= target.attackRange && now >= target.nextAttackAt) {
         target.nextAttackAt = now + target.attackCooldownMs;
-        const immune = (invulnerableUntil.get(userId) ?? 0) > now;
+        const immune = (invulnerableUntil.get(userId) ?? 0) > now || hasSpawnGrace(spawnGraceUntil.get(userId), now);
         if (!immune) {
           const blocked = blocking.has(userId) && targetPlayer.stamina > 0;
           const mitigatedDamage = mitigateDamage(target.attack, targetPlayer.defense);
@@ -582,7 +713,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
         }
       }
       if (ai.ability && distance(target, targetPlayer) <= ai.ability.range) {
-        const immune = (invulnerableUntil.get(userId) ?? 0) > now;
+        const immune = (invulnerableUntil.get(userId) ?? 0) > now || hasSpawnGrace(spawnGraceUntil.get(userId), now);
         if (!immune) {
           const pseudoTarget = createCombatTarget(userId, "player", targetPlayer.x, targetPlayer.y, targetPlayer.level);
           pseudoTarget.health = targetPlayer.health;
@@ -601,9 +732,33 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     for (const [cooldownUserId, until] of attackCooldowns) if (until <= now) attackCooldowns.delete(cooldownUserId);
     for (const [cooldownUserId, until] of dodgeCooldowns) if (until <= now) dodgeCooldowns.delete(cooldownUserId);
     for (const [userId, until] of invulnerableUntil) if (until <= now) invulnerableUntil.delete(userId);
+    for (const connectedUserId of userSockets.keys()) {
+      const living = players.get(connectedUserId);
+      if (!living) continue;
+      if (living.health > 0) {
+        respawnAt.delete(connectedUserId);
+        continue;
+      }
+      const due = respawnAt.get(connectedUserId);
+      if (due === undefined) respawnAt.set(connectedUserId, nextRespawnAt(now));
+      else if (now >= due) performRespawn(connectedUserId, now);
+    }
+    for (const [graceUserId, until] of spawnGraceUntil) if (until <= now) spawnGraceUntil.delete(graceUserId);
     recordTick(Number(process.hrtime.bigint() - tickStartedAt) / 1e6);
-  }, COMBAT_TICK_INTERVAL_MS);
-  combatTick.unref();
+  };
+
+  const scheduleAuthoritativeSimulation = (): void => {
+    if (shuttingDown) return;
+    const step = nextAuthoritativeTickDelayMs(process.hrtime.bigint(), nextSimulationDeadlineNs);
+    nextSimulationDeadlineNs = step.deadlineNs;
+    simulationTimer = setTimeout(() => {
+      if (shuttingDown) return;
+      runAuthoritativeSimulationTick();
+      scheduleAuthoritativeSimulation();
+    }, step.delayMs);
+    simulationTimer.unref();
+  };
+  scheduleAuthoritativeSimulation();
 
   persistenceTick = setInterval(() => {
     void Promise.all([players.persistDirty(), creatures.persistDirty(), bases.processAll()]).catch((error) => {
@@ -628,11 +783,30 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     if (breedingTick) clearInterval(breedingTick);
     if (navalFireTick) clearInterval(navalFireTick);
     if (persistenceTick) clearInterval(persistenceTick);
-    if (combatTick) clearInterval(combatTick);
+    if (simulationTimer) clearTimeout(simulationTimer);
+    // Drain the in-flight realm AI tick only after every other timer is stopped and shutdown is flagged.
+    // Fail closed: if the tick cannot be proven settled (even after abort), still persist and close sockets,
+    // but never tear down the pool under a live transaction, and surface the failure to the caller.
+    let tickUnsettled: Error | undefined;
+    try { await realmAiScheduler?.stop(); } catch (error) { tickUnsettled = error instanceof Error ? error : new Error(String(error)); }
     await players.persistAll();
     await creatures.persistAll();
     await bases.processAll();
     for (const socket of sockets) socket.close(1001, "server_shutdown");
+    // Evidence must reach PostgreSQL before the pool it shares is closed.
+    try {
+      if (ownsAntiCheat) await antiCheat.close();
+      else await antiCheat.flush();
+    } catch (error) {
+      log("anti_cheat_shutdown_failed", { message: error instanceof Error ? error.message : String(error) });
+    }
+    if (tickUnsettled !== undefined) throw tickUnsettled;
+    try {
+      if (sessionBuffer && ownsSessionBuffer) await sessionBuffer.close();
+      else if (sessionBuffer) await sessionBuffer.flushDirty();
+    } catch (error) {
+      log("session_buffer_shutdown_failed", { message: error instanceof Error ? error.message : String(error) });
+    }
     if (ownsDb) await db.end();
   });
 
@@ -702,6 +876,16 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
 
   await registerAuthRoutes(app, db);
   registerCreatureResearchRoutes(app, db, players);
+  const pushPlayerState = (userId: string): void => {
+    const player = players.get(userId);
+    if (!player) return;
+    for (const socket of userSockets.get(userId) ?? []) send(socket, { type: "player_state", state: serializePlayerState(player) });
+  };
+  registerDailyObjectiveRoutes(app, db, players, pushPlayerState);
+  registerCitadelRoutes(app, db, players, bases, pushPlayerState);
+  registerMythosCompanionRoutes(app, db, players, pushPlayerState);
+  registerExpeditionRoutes(app, db, players, pushPlayerState);
+  registerGuildObjectiveRoutes(app, db, players, pushPlayerState);
 
   app.get("/shop/catalog", { schema: { tags: ["shop"] } }, () => ({
     items: SHOP_ITEMS.map(serializeShopItem),
@@ -726,9 +910,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       },
     },
     async (request, reply) => {
-      try {
-        await request.jwtVerify();
-      } catch {
+      if (!(await verifyGameplayRequest(request))) {
         return reply.code(401).send({ error: "UNAUTHORIZED", message: "Invalid credentials" });
       }
 
@@ -739,9 +921,18 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
         const totalGold = calculatePurchase(item, request.body.quantity);
         if (totalGold === null) return reply.code(400).send({ error: "INVALID_PURCHASE_QUANTITY" });
         await players.loadOrCreate(userId);
-        const purchase = await players.purchase(userId, request.body.requestId, item, request.body.quantity, totalGold);
+        const purchase = await runWithOptionalRequestLock(
+          sessionBuffer,
+          request.body.requestId,
+          () => players.purchase(userId, request.body.requestId, item, request.body.quantity, totalGold),
+          () => { throw new Error("REQUEST_DUPLICATE"); },
+          userId,
+        );
         return { requestId: request.body.requestId, transactionId: purchase.transactionId, itemId: item.id, quantity: request.body.quantity, totalGold: totalGold.toString(), state: purchase.state };
       } catch (error) {
+        if (error instanceof Error && error.message === "REQUEST_DUPLICATE") {
+          return reply.code(409).send({ error: "REQUEST_DUPLICATE" });
+        }
         if (error instanceof Error && error.message === "INSUFFICIENT_GOLD") {
           return reply.code(409).send({ error: "INSUFFICIENT_GOLD" });
         }
@@ -763,6 +954,9 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     },
   );
 
+  registerPurchaseRoutes(app, db, players);
+  registerNpcCrewRoutes(app, db, players);
+
   app.get("/ws", { websocket: true, config: { rateLimit: { max: 2000, timeWindow: "1 minute" } } }, (socket: WebSocket) => {
     sockets.add(socket);
     setWebSocketConnections(sockets.size);
@@ -777,6 +971,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     send(socket, { type: "server_ready", timestamp: Date.now() });
 
     let messageQueue = Promise.resolve();
+    const backlog = new MessageBacklogGuard();
     socket.on("message", (raw) => {
       const now = Date.now();
       if (now - messageWindowStartedAt >= 1_000) {
@@ -786,6 +981,19 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       messageWindowCount += 1;
       if (messageWindowCount > 120) {
         send(socket, { type: "error", code: "RATE_LIMITED" });
+        return;
+      }
+      // Bound unfinished work per socket: slow handlers must not build an
+      // unbounded backlog. Rejected frames never enter the FIFO queue, so
+      // ordering and requestId replay/idempotency are unchanged.
+      const admission = backlog.admit();
+      if (admission !== "accept") {
+        // One small frame per rejected inbound frame; inbound is already capped
+        // at 120/s above, and the socket closes within 32 rejected frames.
+        send(socket, { type: "error", code: "RATE_LIMITED" });
+        if (admission === "close" && socket.readyState === socket.OPEN) {
+          socket.close(BACKLOG_CLOSE_CODE, BACKLOG_CLOSE_REASON);
+        }
         return;
       }
       messageQueue = messageQueue.then(async () => {
@@ -807,8 +1015,10 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
               send(socket, { type: "error", code: "INVALID_MESSAGE" });
               return;
             }
-            const payload = app.jwt.verify<{ sub: string; username: string }>(message.token);
-            if (typeof payload.sub !== "string" || payload.sub.length === 0) throw new Error("invalid_subject");
+            const payload = app.jwt.verify<{ sub: string; username: string; role?: string; typ?: string }>(message.token);
+            if (typeof payload.sub !== "string" || payload.sub.length === 0 || !isGameplayAccessToken(payload)) {
+              throw new Error("invalid_subject");
+            }
             const authenticatedUserId = payload.sub;
             const pendingUnload = pendingPlayerUnloads.get(authenticatedUserId);
             if (pendingUnload) await pendingUnload;
@@ -831,9 +1041,12 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
             authenticatedSocketCount += 1;
             setWebSocketAuthenticated(authenticatedSocketCount);
             setActivePlayers(userSockets.size);
+            const spawnedAt = Date.now();
+            if (state.health <= 0) performRespawn(authenticatedUserId, spawnedAt);
+            else if (isFreshSpawn(state)) grantSpawnGrace(authenticatedUserId, spawnedAt);
             send(socket, { type: "auth_ok", userId: authenticatedUserId });
             send(socket, { type: "player_state", state: serializePlayerState(state) });
-            send(socket, { type: "creature_party", creatures: ownedCreatures });
+            sendCreatureSnapshot(socket, ownedCreatures);
             if (base) send(socket, { type: "base_state", base });
           } catch {
             userId = null;
@@ -884,6 +1097,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
           for (const movementSocket of userSockets.get(userId) ?? []) {
             send(movementSocket, playerStateMessage);
           }
+          bufferSession(userId);
           return;
         }
 
@@ -903,7 +1117,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
           }
           state.selectedHotbarSlot = message.slot;
           players.markDirty(userId);
-          send(socket, { type: "player_state", state: serializePlayerState(state) });
+          // Selection is shared player state: keep every authenticated socket's HUD in sync.
+          pushPlayerState(userId);
           return;
         }
 
@@ -1177,7 +1392,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
             }
           });
           send(socket,response);
-          if(response.type==="creature_state")send(socket,{type:"creature_party",creatures:creatures.get(authenticatedUserId)});
+          if(response.type==="creature_state")sendCreatureSnapshot(socket,creatures.get(authenticatedUserId));
           return;
         }
 
@@ -1205,8 +1420,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
           const response=await runBaseRequest(authenticatedUserId,message.requestId,"create_base|"+message.name+"|"+message.x+"|"+message.y,async()=>{
             try{
               const base=await bases.create(authenticatedUserId,message.name,message.x,message.y);
-              return {type:"base_state",base};
-            }catch(error){const code=errorCode(error,"BASE_CREATE_FAILED"); const allowed=["BASE_ALREADY_EXISTS","INVALID_BASE_COORDINATES","BASE_CREATE_FAILED"]; return {type:"error",code:(allowed.includes(code)?code:"BASE_CREATE_FAILED") as "BASE_ALREADY_EXISTS"|"INVALID_BASE_COORDINATES"|"BASE_CREATE_FAILED"};}
+              return {type:"base_state",requestId:message.requestId,base};
+            }catch(error){const code=errorCode(error,"BASE_CREATE_FAILED"); const allowed=["BASE_ALREADY_EXISTS","INVALID_BASE_COORDINATES","BASE_CREATE_FAILED"]; return {type:"error",requestId:message.requestId,code:(allowed.includes(code)?code:"BASE_CREATE_FAILED") as "BASE_ALREADY_EXISTS"|"INVALID_BASE_COORDINATES"|"BASE_CREATE_FAILED"};}
           });
           send(socket,response);
           return;
@@ -1220,7 +1435,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
               if(!BUILDING_TYPES.includes(message.buildingType as BuildingType))throw new Error("INVALID_BUILDING_TYPE");
               const building=await bases.createBuilding(authenticatedUserId,message.buildingType as BuildingType,message.level,message.gridX,message.gridY);
               return {type:"building_state",requestId:message.requestId,building};
-            }catch(error){const code=errorCode(error,"BUILD_FAILED"); const allowed=["BASE_NOT_FOUND","BASE_PERMISSION_DENIED","INVALID_BUILDING_TYPE","INVALID_BUILDING_LEVEL","INVALID_BUILDING_POSITION","BUILDING_POSITION_OCCUPIED","BUILDING_PREREQUISITE_MISSING","INSUFFICIENT_STORAGE","BUILD_FAILED","WORKER_CAPACITY_REACHED"]; return {type:"error",code:(allowed.includes(code)?code:"BUILD_FAILED") as "BASE_NOT_FOUND"|"BASE_PERMISSION_DENIED"|"INVALID_BUILDING_TYPE"|"INVALID_BUILDING_LEVEL"|"INVALID_BUILDING_POSITION"|"BUILDING_POSITION_OCCUPIED"|"BUILDING_PREREQUISITE_MISSING"|"INSUFFICIENT_STORAGE"|"BUILD_FAILED"|"WORKER_CAPACITY_REACHED"};}
+            }catch(error){const code=errorCode(error,"BUILD_FAILED"); const allowed=["BASE_NOT_FOUND","BASE_PERMISSION_DENIED","INVALID_BUILDING_TYPE","INVALID_BUILDING_LEVEL","INVALID_BUILDING_POSITION","BUILDING_POSITION_OCCUPIED","BUILDING_PREREQUISITE_MISSING","INSUFFICIENT_STORAGE","BUILD_FAILED","WORKER_CAPACITY_REACHED"]; return {type:"error",requestId:message.requestId,code:(allowed.includes(code)?code:"BUILD_FAILED") as "BASE_NOT_FOUND"|"BASE_PERMISSION_DENIED"|"INVALID_BUILDING_TYPE"|"INVALID_BUILDING_LEVEL"|"INVALID_BUILDING_POSITION"|"BUILDING_POSITION_OCCUPIED"|"BUILDING_PREREQUISITE_MISSING"|"INSUFFICIENT_STORAGE"|"BUILD_FAILED"|"WORKER_CAPACITY_REACHED"};}
           });
           send(socket,response);
           return;
@@ -1432,7 +1647,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
           const authenticatedUserId=userId;
           const response=await runCreatureRequest(authenticatedUserId,message.requestId,"start_breeding|"+JSON.stringify(message),async()=>{
             try {
-              const job=await breeding.start(authenticatedUserId,message.baseId,message.penBuildingId,message.parentAId,message.parentBId,message.durationMs);
+              const job=await breeding.start(authenticatedUserId,message.baseId,message.penBuildingId,message.parentAId,message.parentBId);
               return {type:"breeding_started",requestId:message.requestId,job};
             } catch(error) {
               const code=errorCode(error,"BREEDING_START_FAILED");
@@ -1673,7 +1888,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
           send(socket,response);return;
         }
 
-        if (message.type === "list_realms" || message.type === "list_territories" || message.type === "list_realm_fortresses" || message.type === "territory_at" || message.type === "claim_guild_territory" || message.type === "change_realm_reputation" || message.type === "my_realm_reputation" || message.type === "create_trade_route" || message.type === "list_trade_routes" || message.type === "tick_realm_ai") {
+        if (message.type === "list_realms" || message.type === "list_territories" || message.type === "list_realm_fortresses" || message.type === "territory_at" || message.type === "claim_guild_territory" || message.type === "my_realm_reputation" || message.type === "create_trade_route" || message.type === "list_trade_routes") {
           if(!userId){send(socket,{type:"error",code:"AUTH_REQUIRED"});return;}
           const authenticatedUserId=userId;await players.loadOrCreate(authenticatedUserId);
           const response=await runBaseRequest(authenticatedUserId,message.requestId,message.type+"|"+JSON.stringify(message),async()=>{
@@ -1683,11 +1898,10 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
               if(message.type==="list_realm_fortresses")return {type:"fortress_list",requestId:message.requestId,fortresses:await realms.fortresses()};
               if(message.type==="territory_at")return {type:"territory_state",requestId:message.requestId,territory:await realms.territoryAt(message.x,message.y)};
               if(message.type==="claim_guild_territory"){await realms.claimGuildTerritory(authenticatedUserId,message.territoryId,message.guildId);return {type:"realm_operation_ok",requestId:message.requestId};}
-              if(message.type==="change_realm_reputation")return {type:"realm_reputation",requestId:message.requestId,reputation:await realms.reputation(authenticatedUserId,message.realm,message.delta)};
               if(message.type==="my_realm_reputation")return {type:"realm_reputation",requestId:message.requestId,reputation:await realms.myReputation(authenticatedUserId)};
               if(message.type==="create_trade_route"){const route=await realms.createTradeRoute(authenticatedUserId,message.sourceTerritoryId,message.destinationTerritoryId,message.resourceKey,message.quantity,message.travelSeconds,message.guildId,message.realmId);return {type:"trade_route_state",requestId:message.requestId,route};}
               if(message.type==="list_trade_routes")return {type:"trade_route_list",requestId:message.requestId,routes:await realms.routes()};
-              await realms.tickAI();return {type:"realm_operation_ok",requestId:message.requestId};
+              return {type:"error",code:"INVALID_MESSAGE"};
             }catch(error){const code=errorCode(error,"REALM_OPERATION_FAILED");const allowed=["INVALID_TERRITORY_COORDINATES","TERRITORY_NOT_FOUND","INSUFFICIENT_TERRITORY_INFLUENCE","INVALID_REPUTATION_DELTA","REALM_NOT_FOUND","INVALID_TRADE_ROUTE","INVALID_TRADE_ROUTE_ENDPOINTS","GUILD_PERMISSION_DENIED","GUILD_MEMBERSHIP_REQUIRED","PLAYER_NOT_FOUND"];return {type:"error",code:(allowed.includes(code)?code:"INVALID_MESSAGE") as Extract<ServerMessage,{type:"error"}>["code"]};}
           });send(socket,response);return;
         }
@@ -1750,12 +1964,16 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
               if(message.type==="list_fleets")return {type:"fleet_list",requestId:message.requestId,fleets:await fleets.list(authenticatedUserId)};
               if(message.type==="add_fleet_ship")return {type:"fleet_state",requestId:message.requestId,fleet:await fleets.addShip(authenticatedUserId,message.fleetId,message.shipId)};
               if(message.type==="remove_fleet_ship")return {type:"fleet_state",requestId:message.requestId,fleet:await fleets.removeShip(authenticatedUserId,message.fleetId,message.shipId)};
-              if(message.type==="sail")return {type:"ship_state",requestId:message.requestId,ship:await ships.sail(authenticatedUserId,message.shipId,message.dx,message.dy,message.dt)};
+              if(message.type==="sail")return {type:"ship_state",requestId:message.requestId,ship:await ships.sail(authenticatedUserId,message.shipId,message.dx,message.dy)};
               if(message.type==="assign_ship_crew"){
                 if(!CREW_ROLES.includes(message.role as CrewRole))throw new Error("INVALID_CREW_ASSIGNMENT");
-                return {type:"ship_crew",requestId:message.requestId,crew:await ships.assignCrew(authenticatedUserId,message.shipId,message.creatureId,message.role as CrewRole,message.skill,message.morale)};
+                return {type:"ship_crew",requestId:message.requestId,crew:await ships.assignCrew(authenticatedUserId,message.shipId,message.creatureId,message.role as CrewRole)};
               }
-              if(message.type==="assign_ship_npc_crew")return {type:"ship_crew",requestId:message.requestId,crew:await naval.assignNpcCrew(authenticatedUserId,message.shipId,message.npcType,message.role as CrewRole,message.skill,message.morale)};
+              if(message.type==="assign_ship_npc_crew"){
+                const crew=await naval.assignNpcCrew(authenticatedUserId,message.shipId,message.npcType,message.role as CrewRole,{requestId:message.requestId,fingerprint:"assign_ship_npc_crew|"+message.shipId+"|"+message.npcType+"|"+message.role});
+                await players.reloadEconomy(authenticatedUserId);
+                return {type:"ship_crew",requestId:message.requestId,crew};
+              }
               if(message.type==="board_ship")return {type:"naval_combat_result",requestId:message.requestId,...await naval.boardShip(authenticatedUserId,message.shipId,message.targetShipId)};
               if(message.type==="repair_ship")return {type:"ship_state",requestId:message.requestId,ship:await naval.repairShip(authenticatedUserId,message.shipId)};
               if(message.type==="retreat_ship")return {type:"ship_state",requestId:message.requestId,ship:await naval.retreatShip(authenticatedUserId,message.shipId)};
@@ -1764,11 +1982,16 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
               return {type:"naval_combat_result",requestId:message.requestId,...result};
             }catch(error){
               const code=errorCode(error,"SHIP_OPERATION_FAILED");
-              const allowed=["BASE_NOT_FOUND","INVALID_SHIP_CLASS","SHIPYARD_REQUIRED","INSUFFICIENT_SHIPYARD_RESOURCES","INVALID_SAIL_INPUT","SHIP_NOT_FOUND","SHIP_NOT_ACTIVE","INSUFFICIENT_SHIP_FUEL","INVALID_SHIP_CARGO","INSUFFICIENT_SHIP_CARGO","SHIP_CARGO_CAPACITY_EXCEEDED","SHIP_CARGO_REQUEST_CONFLICT","INVALID_REQUEST_ID","FLEET_NOT_FOUND","SHIP_ALREADY_IN_FLEET","SHIP_NOT_IN_FLEET","FLEET_COMMANDER_REQUIRED","INVALID_CREW_ASSIGNMENT","SHIP_CREW_CAPACITY_REACHED","CREW_CREATURE_NOT_FOUND","CREW_CREATURE_NOT_TAMED","CREW_CREATURE_IN_PARTY","CREW_ALREADY_ASSIGNED","INVALID_NAVAL_TARGET","TARGET_SHIP_NOT_ACTIVE","NAVAL_TARGET_OUT_OF_RANGE","CANNON_COOLDOWN","NO_CANNON_AMMO","CANNON_OUTSIDE_ARC","SHIP_RETREATING","TARGET_SHIP_RETREATING","BOARDING_OUT_OF_RANGE","SHIP_FULL_HEALTH","NO_REPAIR_LUMBER","SHIP_NOT_ON_FIRE","INVALID_WIND"];
+              const allowed=["BASE_NOT_FOUND","INVALID_SHIP_CLASS","SHIPYARD_REQUIRED","INSUFFICIENT_SHIPYARD_RESOURCES","INVALID_SAIL_INPUT","SHIP_NOT_FOUND","SHIP_NOT_ACTIVE","INSUFFICIENT_SHIP_FUEL","INVALID_SHIP_CARGO","INSUFFICIENT_SHIP_CARGO","SHIP_CARGO_CAPACITY_EXCEEDED","SHIP_CARGO_REQUEST_CONFLICT","INVALID_REQUEST_ID","FLEET_NOT_FOUND","SHIP_ALREADY_IN_FLEET","SHIP_NOT_IN_FLEET","FLEET_COMMANDER_REQUIRED","INVALID_CREW_ASSIGNMENT","NPC_CREW_UNAVAILABLE","INSUFFICIENT_GOLD","PLAYER_NOT_FOUND","SHIP_CREW_CAPACITY_REACHED","CREW_CREATURE_NOT_FOUND","CREW_CREATURE_NOT_TAMED","CREW_CREATURE_IN_PARTY","CREW_ALREADY_ASSIGNED","INVALID_NAVAL_TARGET","TARGET_SHIP_NOT_ACTIVE","NAVAL_TARGET_OUT_OF_RANGE","CANNON_COOLDOWN","NO_CANNON_AMMO","CANNON_OUTSIDE_ARC","SHIP_RETREATING","TARGET_SHIP_RETREATING","BOARDING_OUT_OF_RANGE","SHIP_FULL_HEALTH","NO_REPAIR_LUMBER","SHIP_NOT_ON_FIRE","INVALID_WIND"];
               return {type:"error",code:(allowed.includes(code)?code:"INVALID_MESSAGE") as Extract<ServerMessage,{type:"error"}>["code"]};
             }
           });
-          send(socket,response);return;
+          send(socket,response);
+          if(message.type==="assign_ship_npc_crew"&&response.type==="ship_crew"){
+            const state=players.get(authenticatedUserId);
+            if(state)for(const playerSocket of userSockets.get(authenticatedUserId)??[])send(playerSocket,{type:"player_state",state:serializePlayerState(state)});
+          }
+          return;
         }
 
         if (message.type === "subscribe_chunks") {
@@ -1786,11 +2009,15 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
           }
         }
       }).catch((error) => {
-        log("websocket_message_failed", {
-          message: error instanceof Error ? error.message : String(error),
-        });
-        send(socket, { type: "error", code: "INTERNAL_SERVER_ERROR" });
+        reportMessageFailure(
+          error,
+          () => log("websocket_message_failed", { message: error instanceof Error ? error.message : String(error) }),
+          () => send(socket, { type: "error", code: "INTERNAL_SERVER_ERROR" }),
+        );
       });
+      // Depth is released when the frame finishes (success or failure); strikes
+      // reset once the backlog fully drains.
+      messageQueue = messageQueue.finally(() => backlog.release());
     });
 
     socket.on("close", () => {
@@ -1815,6 +2042,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
         playerConnections.delete(disconnectedUserId);
         blocking.delete(disconnectedUserId);
         invulnerableUntil.delete(disconnectedUserId);
+        spawnGraceUntil.delete(disconnectedUserId);
+        respawnAt.delete(disconnectedUserId);
         playerStatuses.delete(disconnectedUserId);
         combatActivationNextAt.delete(disconnectedUserId);
         for (const [key] of pendingCombatRequests) if (key.startsWith(disconnectedUserId + ":")) pendingCombatRequests.delete(key);
