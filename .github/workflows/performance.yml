@@ -162,6 +162,7 @@ jobs:
               sleep 1
             done
           ) > performance-system.log 2>&1 &
+          echo $! > metrics.pid
       - name: Self-test persisted-evidence validator
         run: node scripts/validate-performance-report.mjs --self-test
       - name: Run sustained load and validate live evidence
@@ -180,6 +181,17 @@ jobs:
         run: |
           kill "$(cat server.pid)" 2>/dev/null || true
           wait "$(cat server.pid)" 2>/dev/null || true
+          # The metrics logger writes performance-system.log until the server pid
+          # is gone, then exits. It was started in an earlier step, so it is not
+          # a child of this shell and bash `wait` cannot reap it. Poll until the
+          # pid is gone so the log has flushed before the manifest is hashed.
+          if test -f metrics.pid; then
+            metrics_pid="$(cat metrics.pid)"
+            for _ in $(seq 1 30); do
+              kill -0 "$metrics_pid" 2>/dev/null || break
+              sleep 0.2
+            done
+          fi
       - name: Verify acceptance evidence completeness
         if: always()
         shell: bash
