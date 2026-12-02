@@ -35,7 +35,7 @@ test("Codex review receipt with explicit negative verdict is not approval", () =
   ];
   for (const verdict of negative) {
     assert.equal(trustedCodexReceipt({
-      ...receipt, body: "<!-- codex-review-receipt:v1 -->\nVERDICT: PASS\n" + verdict
+      ...receipt, body: `<!-- codex-review-receipt:v1 -->\nVERDICT: PASS\n${verdict}`
     }, sha), false, verdict);
   }
   assert.equal(trustedCodexReceipt({
@@ -101,7 +101,7 @@ test("only an authorized, exact, later disposition or GitHub dismissal clears an
   assert.equal(hasUndispositionedBlockingCodexReview([old], [reviewDisposition(old)], "repo-owner"), false);
   assert.equal(hasUndispositionedBlockingCodexReview([old], [reviewDisposition(old, "attacker")], "repo-owner"), true);
   assert.equal(hasUndispositionedBlockingCodexReview([old], [reviewDisposition(old, "repo-owner", {
-    body: "<!-- codex-review-disposition:v1 -->\nCODEX-REVIEW-DISPOSITION: 94 RESOLVED " + old.commit_id
+    body: `<!-- codex-review-disposition:v1 -->\nCODEX-REVIEW-DISPOSITION: 94 RESOLVED ${old.commit_id}`
   })], "repo-owner"), true);
   assert.equal(hasUndispositionedBlockingCodexReview([old], [reviewDisposition(old, "repo-owner", {
     created_at: "2026-10-27T00:59:59Z"
@@ -279,7 +279,7 @@ test("workflow reviews and required Godot completions trigger trusted-main recon
   assert.match(policy, /pull_request_review_comment:/);
   assert.match(policy, /github\.event\.repository\.default_branch/);
   assert.match(policy, /persist-credentials:\s*false/);
-  assert.match(policy, /^  contents:\s*read$/m);
+  assert.match(policy, /^ {2}contents:\s*read$/m);
 });
 
 test("renames retain the source path for Godot, provenance and visual gates", () => {
@@ -391,7 +391,7 @@ test("mandatory visual evidence Python dependency closure is protected and trigg
   for (const path of paths) {
     assert.equal(modifiesProtectedVerification([path]), true, path);
     assert.ok(applicableChecks([path]).includes("Godot visual evidence"), path);
-    assert.ok(trigger.includes('"' + path + '"'), path);
+    assert.ok(trigger.includes(`"${path}"`), path);
     const renamed = changedPaths([{
       filename: "scripts/renamed_evidence_dependency.py",
       previous_filename: path, status: "renamed"
@@ -407,7 +407,7 @@ test("coastal capture validator and workflow trigger closure is fail-closed", ()
   const paths = ["client-godot/scenes/realistic_coastal_fx_slice.tscn","client-godot/scenes/realistic_coastal_slice.tscn","client-godot/scripts/coastal_ship_fx_controller.gd","client-godot/scripts/ship_wake_effect.gd","client-godot/shaders/ship_wake_foam.gdshader","client-godot/scripts/ship_bow_spray_effect.gd","client-godot/shaders/ship_bow_spray.gdshader","client-godot/scripts/realistic_coastal_slice.gd","client-godot/tests/coastal_ship_fx_integration_test.gd","client-godot/tests/render_coastal_fx_sequence.gd","client-godot/tests/coastal_ocean_integration_test.gd","client-godot/tests/coastal_shore_heightfield_test.gd","client-godot/scripts/coastal_shore_heightfield.gd","client-godot/shaders/coastal_shore_sampler.gdshaderinc","client-godot/shaders/ocean_surface.gdshader",".github/workflows/iom-coastal-ship-fx.yml","client-godot/project.godot","client-godot/tests/realistic_coastal_slice_test.gd","scripts/check_capture_continuity.py","scripts/tests/test_capture_continuity.py"];
   for (const path of paths) {
     assert.ok(applicableChecks([path]).includes("IOM Coastal Ship FX Integration"), path);
-    assert.ok(trigger.includes('"' + path + '"'), path);
+    assert.ok(trigger.includes(`"${path}"`), path);
   }
   assert.ok(applicableChecks(["client-godot/assets/external/asset.glb"])
     .includes("IOM Coastal Ship FX Integration"));
@@ -445,7 +445,7 @@ test("coastal capture rejects missing, failed, pending, skipped and stale workfl
 
 test("disposition-only owner comments retrigger reconciliation without granting merge approval", () => {
   const policy = readFileSync(".github/workflows/verified-codex-auto-merge.yml", "utf8");
-  const expression = policy.match(/    if: >-\s*\$\{\{([\s\S]*?)\}\}/)?.[1];
+  const expression = policy.match(/ {4}if: >-\s*\$\{\{([\s\S]*?)\}\}/)?.[1];
   assert.ok(expression, "integration job condition must exist");
   const evaluate = (body, login = "repo-owner", pull_request = {}) => runInNewContext(expression, {
     github: { event_name: "issue_comment", repository_owner: "repo-owner",
@@ -458,7 +458,7 @@ test("disposition-only owner comments retrigger reconciliation without granting 
   assert.equal(evaluate(reviewDisposition(old).body, "attacker"), false);
   assert.equal(evaluate(reviewDisposition(old).body, "repo-owner", null), false);
   assert.equal(evaluate("ordinary comment"), false);
-  assert.equal(evaluate("VISUAL-ACCEPTED: " + sha), true);
+  assert.equal(evaluate(`VISUAL-ACCEPTED: ${sha}`), true);
   // Trigger admission only schedules evaluation; malformed receipts cannot clear a review.
   const malformed = "CODEX-REVIEW-DISPOSITION: malformed";
   assert.equal(evaluate(malformed), true);
@@ -466,6 +466,41 @@ test("disposition-only owner comments retrigger reconciliation without granting 
     body: malformed
   })], "repo-owner"), true);
   assert.equal(hasUndispositionedBlockingCodexReview([old], [reviewDisposition(old, "repo-owner", {
-    body: "<!-- codex-review-disposition:v1 -->\nCODEX-REVIEW-DISPOSITION: 97 RESOLVED " + sha
+    body: `<!-- codex-review-disposition:v1 -->\nCODEX-REVIEW-DISPOSITION: 97 RESOLVED ${sha}`
   })], "repo-owner"), true);
+});
+
+test("resolved review threads retrigger reconciliation", () => {
+  const policy = readFileSync(".github/workflows/verified-codex-auto-merge.yml", "utf8");
+  assert.match(policy, /pull_request_review_thread:/);
+  assert.match(policy, /types: \[resolved\]/);
+  const expression = policy.match(/ {4}if: >-\s*\$\{\{([\s\S]*?)\}\}/)?.[1];
+  assert.ok(expression, "integration job condition must exist");
+  const admitted = runInNewContext(expression, {
+    github: { event_name: "pull_request_review_thread", repository_owner: "repo-owner",
+      event: { pull_request: { number: 205 } } },
+    contains: (value, fragment) => value.includes(fragment)
+  }, { timeout: 1000 });
+  assert.equal(admitted, true);
+});
+
+test("IOM-07 mobile frame evidence workflow trigger closure is fail-closed", () => {
+  const workflow = readFileSync(".github/workflows/iom07-mobile-frame-evidence.yml", "utf8");
+  const trigger = workflow.split("  workflow_dispatch:")[0];
+  assert.ok(trigger.includes('"client-godot/scripts/mobile_frame_metrics.gd"'));
+  assert.ok(trigger.includes('"client-godot/scenes/sculpted_terrain_preview.tscn"'));
+  assert.ok(trigger.includes('"client-godot/tests/mobile_frame_*.gd"'));
+  for (const path of ["scripts/validate_iom07_frame_evidence.py",
+      "scripts/test_validate_iom07_frame_evidence.py",
+      ".github/workflows/iom07-mobile-frame-evidence.yml"]) {
+    assert.ok(applicableChecks([path]).includes("IOM-07 mobile frame evidence"), path);
+    assert.ok(trigger.includes(`"${path}"`), path);
+  }
+  for (const path of ["client-godot/tests/mobile_frame_capture.gd",
+      "client-godot/tests/mobile_frame_metrics_test.gd"]) {
+    assert.ok(applicableChecks([path]).includes("IOM-07 mobile frame evidence"), path);
+  }
+  assert.ok(workflow.includes("res://tests/mobile_frame_metrics_test.gd"));
+  assert.ok(workflow.includes("res://tests/mobile_frame_capture.gd"));
+  assert.ok(workflow.includes("scripts/validate_iom07_frame_evidence.py"));
 });
