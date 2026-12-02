@@ -31,8 +31,15 @@ export interface RedisBufferClient {
   quit(): Promise<string>;
 }
 
-export function requestLockKey(requestId: string): string {
-  return `${REQUEST_LOCK_PREFIX}${sanitizeRequestId(requestId)}`;
+/**
+ * `lock:request:{requestId}`, or `lock:request:{scope}:{requestId}` when a scope is given.
+ * Client-chosen requestIds are only unique per player, so gameplay callers pass the
+ * authenticated userId as the scope; otherwise one player's in-flight requestId would
+ * reject another player's unrelated request with REQUEST_DUPLICATE.
+ */
+export function requestLockKey(requestId: string, scope?: string): string {
+  const id = sanitizeRequestId(requestId);
+  return scope === undefined ? `${REQUEST_LOCK_PREFIX}${id}` : `${REQUEST_LOCK_PREFIX}${sanitizeRequestId(scope)}:${id}`;
 }
 
 export function sessionStateKey(userId: string): string {
@@ -72,13 +79,13 @@ export class RedisWriteBackBuffer {
   }
 
   /** SET NX EX 10 on `lock:request:{requestId}`. Rejects a second holder of the same key. */
-  async acquireRequestLock(requestId: string): Promise<RequestLockResult> {
-    const result = await this.redis.set(requestLockKey(requestId), "1", "EX", this.lockTtlSeconds, "NX");
+  async acquireRequestLock(requestId: string, scope?: string): Promise<RequestLockResult> {
+    const result = await this.redis.set(requestLockKey(requestId, scope), "1", "EX", this.lockTtlSeconds, "NX");
     return result === "OK" ? "acquired" : "duplicate";
   }
 
-  async releaseRequestLock(requestId: string): Promise<void> {
-    await this.redis.del(requestLockKey(requestId));
+  async releaseRequestLock(requestId: string, scope?: string): Promise<void> {
+    await this.redis.del(requestLockKey(requestId, scope));
   }
 
   /**
@@ -86,13 +93,13 @@ export class RedisWriteBackBuffer {
    * The lock is released after `fn` settles so durable Postgres idempotency can still
    * replay a completed requestId; a 10s TTL covers a crash mid-handler.
    */
-  async withRequestLock<T>(requestId: string, fn: () => Promise<T>): Promise<T> {
-    const result = await this.acquireRequestLock(requestId);
+  async withRequestLock<T>(requestId: string, fn: () => Promise<T>, scope?: string): Promise<T> {
+    const result = await this.acquireRequestLock(requestId, scope);
     if (result === "duplicate") throw new Error(REQUEST_DUPLICATE);
     try {
       return await fn();
     } finally {
-      await this.releaseRequestLock(requestId);
+      await this.releaseRequestLock(requestId, scope);
     }
   }
 
@@ -168,10 +175,11 @@ export async function runWithOptionalRequestLock<T>(
   requestId: string,
   operation: () => Promise<T> | T,
   onDuplicate: () => T,
+  scope?: string,
 ): Promise<T> {
   if (!buffer) return await operation();
   try {
-    return await buffer.withRequestLock(requestId, async () => await operation());
+    return await buffer.withRequestLock(requestId, async () => await operation(), scope);
   } catch (error) {
     if (error instanceof Error && error.message === REQUEST_DUPLICATE) return onDuplicate();
     throw error;

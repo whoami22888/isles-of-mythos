@@ -139,6 +139,7 @@ jobs:
           node scripts/validate_vendor_lock.js
           python3 -m unittest discover -s scripts -p "test_check_workflow_matrices.py"
           python3 -m unittest discover -s scripts -p "test_android_apk_pack.py"
+          python3 -m unittest discover -s scripts -p "test_verify_build_acceptance.py"
           python3 scripts/check_workflow_matrices.py
           python3 -m unittest discover -s tools -p "test_orchestrator.py"
 

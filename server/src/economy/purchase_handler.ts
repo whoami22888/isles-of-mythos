@@ -30,6 +30,16 @@ export interface BuyItemResult {
  * `player_profiles.gold` is the canonical gold_doubloons balance (there is no `characters` table).
  */
 export async function buyItem(db: Pool, userId: string, itemId: string, quantity: number): Promise<BuyItemResult> {
+  return (await buyItemCommitted(db, userId, itemId, quantity)).result;
+}
+
+/** Same transaction as buyItem, also returning the committed gold/inventory for the in-memory projection. */
+async function buyItemCommitted(
+  db: Pool,
+  userId: string,
+  itemId: string,
+  quantity: number,
+): Promise<{ result: BuyItemResult; gold: bigint; inventory: Inventory }> {
   const item = getShopItem(itemId);
   if (!item) throw new Error("SHOP_ITEM_NOT_FOUND");
   const cost = calculatePurchase(item, quantity);
@@ -62,13 +72,17 @@ export async function buyItem(db: Pool, userId: string, itemId: string, quantity
     );
     await client.query("COMMIT");
     return {
-      balance: nextGold.toString(),
-      receipt: {
-        itemId: item.id,
-        quantity,
-        goldSpent: cost.toString(),
-        transactionId: inserted.rows[0].id,
+      result: {
+        balance: nextGold.toString(),
+        receipt: {
+          itemId: item.id,
+          quantity,
+          goldSpent: cost.toString(),
+          transactionId: inserted.rows[0].id,
+        },
       },
+      gold: nextGold,
+      inventory: nextInventory,
     };
   } catch (error) {
     await client.query("ROLLBACK");
@@ -105,9 +119,16 @@ export function registerPurchaseRoutes(app: FastifyInstance, db: Pool, players: 
       const quantity = request.body.quantity ?? 1;
       try {
         await players.loadOrCreate(userId);
-        const result = await buyItem(db, userId, request.body.itemId, quantity);
-        if (players.get(userId)) await players.reloadEconomy(userId);
-        return result;
+        // Run inside the player's exclusive section and project the values committed by
+        // this transaction. Previously a separate reloadEconomy() query ran after COMMIT:
+        // a persist could interleave between them, and a reload failure returned HTTP 500
+        // for a purchase that had already been charged.
+        const committed = await players.runExclusive(userId, async () => {
+          const purchase = await buyItemCommitted(db, userId, request.body.itemId, quantity);
+          players.applyCommittedEconomy(userId, purchase.gold, purchase.inventory);
+          return purchase;
+        });
+        return committed.result;
       } catch (error) {
         const code = error instanceof Error ? error.message : "";
         if (code === INSUFFICIENT_FUNDS || code === "INSUFFICIENT_GOLD") {
