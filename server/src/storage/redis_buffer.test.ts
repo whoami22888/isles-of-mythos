@@ -161,6 +161,25 @@ describe("Redis request lock and write-back buffer (Prompt 021)", () => {
     await buffer.close();
   });
 
+  it("scopes request locks per player so another player's identical requestId is not rejected", async () => {
+    expect(requestLockKey("abc-1", "user-a")).toBe(`${REQUEST_LOCK_PREFIX}user-a:abc-1`);
+    const redis = new MemoryRedis();
+    const buffer = createBuffer(redis, () => Promise.resolve());
+    expect(await buffer.acquireRequestLock("req-1", "user-a")).toBe("acquired");
+    expect(await buffer.acquireRequestLock("req-1", "user-b")).toBe("acquired");
+    expect(await buffer.acquireRequestLock("req-1", "user-a")).toBe("duplicate");
+    await buffer.releaseRequestLock("req-1", "user-a");
+    expect(redis.strings.has(requestLockKey("req-1", "user-a"))).toBe(false);
+    expect(redis.strings.has(requestLockKey("req-1", "user-b"))).toBe(true);
+
+    const first = runWithOptionalRequestLock(buffer, "tx-shared", async () => {
+      const otherPlayer = await runWithOptionalRequestLock(buffer, "tx-shared", () => Promise.resolve("b-ran"), () => "dup", "user-b");
+      const samePlayer = await runWithOptionalRequestLock(buffer, "tx-shared", () => Promise.resolve("a-again"), () => "dup", "user-a");
+      return `${otherPlayer}/${samePlayer}`;
+    }, () => "dup", "user-a");
+    await expect(first).resolves.toBe("b-ran/dup");
+  });
+
   it("passes through when no buffer is configured and maps in-flight dups when one is", async () => {
     const redis = new MemoryRedis();
     const buffer = createBuffer(redis, () => Promise.resolve());
