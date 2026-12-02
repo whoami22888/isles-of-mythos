@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { buildApp } from "../app.js";
 import { createDbPool } from "../db.js";
 import { PlayerStore } from "../player.js";
@@ -108,6 +108,56 @@ describe("POST /api/v1/economy/buy-item", () => {
       );
       expect(ledger.rows[0].count).toBe("1");
     } finally {
+      await app.close();
+      await db.end();
+    }
+  });
+
+  it("projects the committed purchase into the live player state used by later operations", async () => {
+    const { db, app, userId, token } = await createBuyer();
+    try {
+      await db.query("UPDATE player_profiles SET gold=$2, inventory=$3::jsonb WHERE user_id=$1", [userId, "100", JSON.stringify({})]);
+      const bought = await app.inject({
+        method: "POST", url: "/api/v1/economy/buy-item",
+        headers: { authorization: `Bearer ${token}` },
+        payload: { itemId: "resource.wood", quantity: 2 },
+      });
+      expect(bought.statusCode).toBe(200);
+      // /shop/purchase serialises the in-memory player state: it must already include the
+      // buy-item result (gold 80, 2 wood) before adding its own purchase.
+      const next = await app.inject({
+        method: "POST", url: "/shop/purchase",
+        headers: { authorization: `Bearer ${token}` },
+        payload: { requestId: randomUUID(), itemId: "resource.wood", quantity: 1 },
+      });
+      expect(next.statusCode).toBe(200);
+      const state = (JSON.parse(next.body) as { state: { gold: string; inventory: Record<string, number> } }).state;
+      expect(state.gold).toBe("70");
+      expect(state.inventory["resource.wood"]).toBe(3);
+      const profile = await db.query<{ gold: string; inventory: Record<string, number> }>(
+        "SELECT gold, inventory FROM player_profiles WHERE user_id=$1", [userId]);
+      expect(profile.rows[0].gold).toBe("70");
+      expect(profile.rows[0].inventory["resource.wood"]).toBe(3);
+    } finally {
+      await app.close();
+      await db.end();
+    }
+  });
+
+  it("never reports a committed purchase as failed because a post-commit reload failed", async () => {
+    const { db, app, userId, token } = await createBuyer();
+    const reload = vi.spyOn(PlayerStore.prototype, "reloadEconomy").mockRejectedValue(new Error("PLAYER_NOT_FOUND"));
+    try {
+      await db.query("UPDATE player_profiles SET gold=$2, inventory=$3::jsonb WHERE user_id=$1", [userId, "100", JSON.stringify({})]);
+      const bought = await app.inject({
+        method: "POST", url: "/api/v1/economy/buy-item",
+        headers: { authorization: `Bearer ${token}` },
+        payload: { itemId: "resource.wood", quantity: 1 },
+      });
+      expect(bought.statusCode).toBe(200);
+      expect((JSON.parse(bought.body) as { balance: string }).balance).toBe("90");
+    } finally {
+      reload.mockRestore();
       await app.close();
       await db.end();
     }

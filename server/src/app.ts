@@ -190,7 +190,16 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     })
     : undefined);
   sessionBuffer?.start();
-  const lockDuplicate = (): ServerMessage => ({ type: "error", code: "REQUEST_DUPLICATE" });
+  // A Redis lock collision means the same request is still running elsewhere. That
+  // rejection is transient, so it is never stored as the replayed outcome; a retry
+  // after the original completes must receive the original result.
+  const lockDuplicateResponses = new WeakSet<ServerMessage>();
+  const lockDuplicate = (): ServerMessage => {
+    const response: ServerMessage = { type: "error", code: "REQUEST_DUPLICATE" };
+    lockDuplicateResponses.add(response);
+    return response;
+  };
+  const isReplayable = (response: ServerMessage): boolean => !lockDuplicateResponses.has(response);
   const bufferSession = (userId: string): void => {
     if (!sessionBuffer) return;
     const player = players.get(userId);
@@ -369,8 +378,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     }
     const previous = pendingCreatureOperations.get(userId) ?? Promise.resolve();
     const task = previous.catch(() => undefined).then(async () => {
-      const response = await runWithOptionalRequestLock(sessionBuffer, requestId, operation, lockDuplicate);
-      creatureReplay.remember(userId, requestId, fingerprint, response);
+      const response = await runWithOptionalRequestLock(sessionBuffer, requestId, operation, lockDuplicate, userId);
+      if (isReplayable(response)) creatureReplay.remember(userId, requestId, fingerprint, response);
       return response;
     });
     const drain = task.then(() => undefined, () => undefined);
@@ -396,9 +405,10 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       userId,
       requestId,
       fingerprint,
-      () => runWithOptionalRequestLock(sessionBuffer, requestId, operation, lockDuplicate),
+      () => runWithOptionalRequestLock(sessionBuffer, requestId, operation, lockDuplicate, userId),
       { type: "error", code: "INVALID_MESSAGE" },
       (outcome) => recordRequestDuplicate(userId, outcome),
+      isReplayable,
     );
   }
 
@@ -423,8 +433,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       recordRequestDuplicate(userId, "COALESCED");
       return existing;
     }
-    const task = Promise.resolve().then(() => runWithOptionalRequestLock(sessionBuffer, requestId, operation, lockDuplicate)).then((response) => {
-      baseReplay.remember(userId, requestId, fingerprint, response);
+    const task = Promise.resolve().then(() => runWithOptionalRequestLock(sessionBuffer, requestId, operation, lockDuplicate, userId)).then((response) => {
+      if (isReplayable(response)) baseReplay.remember(userId, requestId, fingerprint, response);
       return response;
     });
     pendingBaseRequests.set(key, task);
@@ -916,6 +926,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
           request.body.requestId,
           () => players.purchase(userId, request.body.requestId, item, request.body.quantity, totalGold),
           () => { throw new Error("REQUEST_DUPLICATE"); },
+          userId,
         );
         return { requestId: request.body.requestId, transactionId: purchase.transactionId, itemId: item.id, quantity: request.body.quantity, totalGold: totalGold.toString(), state: purchase.state };
       } catch (error) {

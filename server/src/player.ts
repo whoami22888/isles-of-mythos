@@ -353,6 +353,19 @@ export class PlayerStore {
     });
   }
 
+  /**
+   * Project gold/inventory that a caller has already committed to player_profiles.
+   * Synchronous and non-throwing so it cannot fail after COMMIT; call it inside
+   * runExclusive(userId) so no persist interleaves. No-op for players not loaded.
+   */
+  applyCommittedEconomy(userId: string, gold: bigint, inventory: Inventory): void {
+    const state = this.active.get(userId);
+    if (!state) return;
+    state.gold = gold;
+    state.inventory = cloneInventory(inventory);
+    this.economyInventorySnapshots.set(userId, cloneInventory(inventory));
+  }
+
   async reloadEconomy(userId: string): Promise<PlayerState> {
     const result = await this.db.query<{ gold: string; triumph_badges: string; inventory: Record<string, number> }>(
       "SELECT gold, triumph_badges, inventory FROM player_profiles WHERE user_id=$1",
