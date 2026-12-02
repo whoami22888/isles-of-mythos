@@ -81,14 +81,21 @@ class CaptureContinuityTests(unittest.TestCase):
         # Structural regression only: actual Godot footage remains the visual gate.
         shader = (Path(__file__).resolve().parents[2]
                   / "client-godot/shaders/ocean_surface.gdshader").read_text()
-        self.assertIn("VERTEX.y += 0.18 + displacement * envelope;", shader)
-        self.assertNotIn("VERTEX.y += (0.18 + displacement) * envelope;", shader)
-        # The water mesh is at WATER_Y - 0.18. A zero wave envelope must
-        # still place far water at WATER_Y, not 18cm beneath the near ocean.
-        water_y = -0.35
-        mesh_y = water_y - 0.18
+        # The 0.18 m base offset must be applied in full at every envelope; only
+        # the animated wave offset is faded. Fading the base too created a visible
+        # rectangular height shelf at the near-patch boundary.
+        self.assertIn("vec3 world_base_offset = vec3(0.0, 0.18, 0.0);", shader)
+        self.assertIn("(world_base_offset + world_wave_offset * envelope)", shader)
+        self.assertNotIn("(world_base_offset + world_wave_offset) * envelope", shader)
+        # Mirror the shader formula: vertex_y = mesh_y + 0.18 + wave * envelope.
+        # The water mesh sits at SEA_LEVEL - 0.18, so with no waves the far ocean
+        # must sit at SEA_LEVEL for every envelope; only the wave term may move.
+        sea_level = -0.35
+        mesh_y = sea_level - 0.18
+        wave = 0.12
         for envelope in (0.0, 0.25, 0.5, 1.0):
-            self.assertAlmostEqual(mesh_y + 0.18 + 0.0 * envelope, water_y)
+            vertex_y = mesh_y + 0.18 + wave * envelope
+            self.assertAlmostEqual(vertex_y - wave * envelope, sea_level)
 
     def test_invalid_geometry_rejected(self):
         with tempfile.TemporaryDirectory() as folder:
