@@ -65,30 +65,6 @@ const IOM07_COAST_PATH_PREFIXES = Object.freeze([
   "client-godot/assets/external/"
 ]);
 
-// All executed coastal-capture source and validator dependencies must trigger
-// the dedicated workflow and be required by the protected merge gate.
-const COASTAL_FX_PATHS = new Set([
-  "client-godot/scenes/realistic_coastal_fx_slice.tscn",
-  "client-godot/scenes/realistic_coastal_slice.tscn",
-  "client-godot/scripts/coastal_ship_fx_controller.gd",
-  "client-godot/scripts/ship_wake_effect.gd",
-  "client-godot/shaders/ship_wake_foam.gdshader",
-  "client-godot/scripts/ship_bow_spray_effect.gd",
-  "client-godot/shaders/ship_bow_spray.gdshader",
-  "client-godot/scripts/realistic_coastal_slice.gd",
-  "client-godot/tests/coastal_ship_fx_integration_test.gd",
-  "client-godot/tests/render_coastal_fx_sequence.gd",
-  "client-godot/tests/coastal_ocean_integration_test.gd",
-  "client-godot/tests/coastal_shore_heightfield_test.gd",
-  "client-godot/scripts/coastal_shore_heightfield.gd",
-  "client-godot/shaders/coastal_shore_sampler.gdshaderinc",
-  "client-godot/shaders/ocean_surface.gdshader",
-  ".github/workflows/iom-coastal-ship-fx.yml",
-  "client-godot/project.godot",
-  "client-godot/tests/realistic_coastal_slice_test.gd",
-  "scripts/check_capture_continuity.py",
-  "scripts/tests/test_capture_continuity.py"
-]);
 const COASTAL_FX_PREFIXES = Object.freeze(["client-godot/assets/external/"]);
 
 const VISUAL_EVIDENCE_SCRIPTS = new Set([
@@ -145,9 +121,12 @@ export const COASTAL_FX_PATHS = Object.freeze(new Set([
   "client-godot/scripts/coastal_shore_heightfield.gd",
   "client-godot/shaders/coastal_shore_sampler.gdshaderinc",
   "client-godot/shaders/ocean_surface.gdshader",
-  ".github/workflows/iom-coastal-ship-fx.yml"
+".github/workflows/iom-coastal-ship-fx.yml",
+  "client-godot/project.godot",
+  "client-godot/tests/realistic_coastal_slice_test.gd",
+  "scripts/check_capture_continuity.py",
+  "scripts/tests/test_capture_continuity.py"
 ]));
-const COASTAL_FX_PREFIX = "client-godot/assets/external/";
 
 export function changedPaths(files) {
   if (!Array.isArray(files)) throw Error("Invalid changed-file collection");
@@ -284,6 +263,37 @@ export function hasUndispositionedBlockingCodexReview(reviews, issueComments, ow
     !hasAuthorizedCodexReviewDisposition(review, issueComments, owner));
 }
 
+// The GitHub REST review-comments endpoint has no isResolved field. Query
+// complete GraphQL thread pages; any partial page, nested comment truncation,
+// duplicate thread or API failure must prevent automatic integration.
+export async function collectReviewThreads(readPage, maxPages = 20) {
+  const threads = [];
+  const seen = new Set();
+  let after = null;
+  for (let page = 0; page < maxPages; page++) {
+    const connection = await readPage(after);
+    if (!Array.isArray(connection?.nodes) ||
+        typeof connection?.pageInfo?.hasNextPage !== "boolean")
+      throw Error("Incomplete GitHub review-thread response");
+    for (const thread of connection.nodes) {
+      if (typeof thread?.id !== "string" || seen.has(thread.id) ||
+          typeof thread.isResolved !== "boolean" ||
+          !Array.isArray(thread.comments?.nodes) ||
+          thread.comments.pageInfo?.hasNextPage !== false ||
+          thread.comments.nodes.length === 0)
+        throw Error("Incomplete or duplicate GitHub review thread");
+      seen.add(thread.id);
+      threads.push(thread);
+    }
+    if (!connection.pageInfo.hasNextPage) return threads;
+    const cursor = connection.pageInfo.endCursor;
+    if (typeof cursor !== "string" || !cursor || cursor === after)
+      throw Error("Invalid review-thread pagination cursor");
+    after = cursor;
+  }
+  throw Error("Review-thread pagination limit reached without complete evidence");
+}
+
 // Resolution is a property of a review thread, not of its original commit.
 // A newer HEAD or an outdated diff position never disposes of a P0/P1/P2 finding.
 export function hasBlockingCodexFinding(threads) {
@@ -347,13 +357,6 @@ export function trustedCodexNoFindingsComments(comments, sha) {
 // Singular alias used by the owner-authored receipt tests.
 export const trustedCodexNoFindingsComment = trustedCodexNoFindingsComments;
 
-export function hasBlockingCodexFinding(comments, sha) {
-  return comments.some(c => (c?.original_commit_id ?? c?.commit_id) === sha &&
-    c.user?.login === CODEX_REVIEWER &&
-    (/codex-code-review-finding:v1/.test(c.body ?? "") ||
-     /\bP[012]\b/i.test(c.body ?? "")));
-}
-
 export function requiredRunsPassed(runs, requiredNames, sha) {
   for (const name of requiredNames) {
     const latest = runs.filter(r => r.name === name && r.head_sha === sha &&
@@ -404,12 +407,12 @@ async function main() {
     const response = await fetch("https://api.github.com/graphql", {
       method: "POST",
       headers: {
-        accept: "application/vnd.github+json", authorization: "Bearer " + token,
+        accept: "application/vnd.github+json", authorization: `Bearer ${token}`,
         "x-github-api-version": "2022-11-28", "content-type": "application/json"
       },
       body: JSON.stringify({ query, variables })
     });
-    if (!response.ok) throw Error("GitHub GraphQL returned HTTP " + response.status);
+    if (!response.ok) throw Error(`GitHub GraphQL returned HTTP ${response.status}`);
     const result = await response.json();
     if (result.errors?.length || !result.data)
       throw Error("GitHub GraphQL review-thread query incomplete");
@@ -465,6 +468,8 @@ async function main() {
   }
   if (hasUndispositionedBlockingCodexReview(reviews, issueComments, owner)) {
     reject("Undispositioned blocking Codex PR review from any commit");
+    return;
+  }
   // Dismissed receipts and self-authored imitation text are never eligible. Either a formal bot review receipt
   // or the bot's exact-SHA no-findings summary plus receipt comments must exist for the final SHA.
   if (!reviews.some(review => trustedCodexReceipt(review, sha)) &&
