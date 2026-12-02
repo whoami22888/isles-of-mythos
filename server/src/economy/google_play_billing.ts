@@ -32,7 +32,9 @@ export class GooglePlayBilling {
     const verified = await this.verifier.verify(input.purchaseToken, input.productId);
     if (!verified.ok) {
       const error = new Error("Invalid purchase token");
-      (error as Error & { code: string }).code = INVALID_PURCHASE_TOKEN;
+      (error as Error & { code: string; httpStatus: number }).code = INVALID_PURCHASE_TOKEN;
+      // A token Google rejects is a client error, not a server failure.
+      (error as Error & { code: string; httpStatus: number }).httpStatus = 400;
       throw error;
     }
     await this.store.fulfill({
@@ -46,5 +48,6 @@ export class GooglePlayBilling {
 }
 
 export function httpStatusForBilling(error: { code?: string; httpStatus?: number }): number {
-  return error.httpStatus ?? (error.code === PURCHASE_TOKEN_CONSUMED ? 400 : 500);
+  if (error.httpStatus !== undefined) return error.httpStatus;
+  return error.code === PURCHASE_TOKEN_CONSUMED || error.code === INVALID_PURCHASE_TOKEN ? 400 : 500;
 }
