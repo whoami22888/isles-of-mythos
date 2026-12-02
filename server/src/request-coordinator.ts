@@ -17,6 +17,8 @@ export async function runReplayableRequest<T>(
   operation: () => Promise<T> | T,
   conflict: T,
   onDuplicate?: (outcome: RequestDuplicateOutcome) => void,
+  /** Return false for transient responses (e.g. a lock-collision rejection) that must not be replayed. */
+  shouldRemember: (response: T) => boolean = () => true,
 ): Promise<T> {
   const notifyDuplicate = (outcome: RequestDuplicateOutcome): void => {
     try {
@@ -43,7 +45,7 @@ export async function runReplayableRequest<T>(
   }
 
   const task = Promise.resolve().then(operation).then((response) => {
-    replay.remember(userId, requestId, fingerprint, response);
+    if (shouldRemember(response)) replay.remember(userId, requestId, fingerprint, response);
     return response;
   });
   pending.set(key, task);
