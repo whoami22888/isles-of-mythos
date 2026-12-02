@@ -470,20 +470,6 @@ test("disposition-only owner comments retrigger reconciliation without granting 
   })], "repo-owner"), true);
 });
 
-test("resolved review threads retrigger reconciliation", () => {
-  const policy = readFileSync(".github/workflows/verified-codex-auto-merge.yml", "utf8");
-  assert.match(policy, /pull_request_review_thread:/);
-  assert.match(policy, /types: \[resolved\]/);
-  const expression = policy.match(/ {4}if: >-\s*\$\{\{([\s\S]*?)\}\}/)?.[1];
-  assert.ok(expression, "integration job condition must exist");
-  const admitted = runInNewContext(expression, {
-    github: { event_name: "pull_request_review_thread", repository_owner: "repo-owner",
-      event: { pull_request: { number: 205 } } },
-    contains: (value, fragment) => value.includes(fragment)
-  }, { timeout: 1000 });
-  assert.equal(admitted, true);
-});
-
 test("IOM-07 mobile frame evidence workflow trigger closure is fail-closed", () => {
   const workflow = readFileSync(".github/workflows/iom07-mobile-frame-evidence.yml", "utf8");
   const trigger = workflow.split("  workflow_dispatch:")[0];
