@@ -62,14 +62,55 @@ async function signAccessToken(
   );
 }
 
+const REFRESH_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Issue a player refresh JWT and record its jti in `auth_refresh_tokens` (issue #255).
+ * A new sign-in starts a new rotation family; /auth/refresh passes the existing family.
+ * Returns null when the family has been revoked (reuse detected), so a concurrent
+ * replay cannot mint a surviving token after revocation.
+ */
 async function signPlayerRefreshToken(
   reply: FastifyReply,
+  db: Pool,
   user: Pick<UserRow, "id" | "username">,
-): Promise<string> {
+  familyId: string = randomUUID(),
+): Promise<string | null> {
+  const jti = randomUUID();
+  const recorded = await db.query(
+    `INSERT INTO auth_refresh_tokens (jti, user_id, family_id, expires_at)
+     SELECT $1, $2, $3, CURRENT_TIMESTAMP + make_interval(secs => $4)
+     WHERE NOT EXISTS (SELECT 1 FROM auth_refresh_tokens WHERE family_id = $3 AND revoked_at IS NOT NULL)`,
+    [jti, user.id, familyId, REFRESH_TOKEN_TTL_SECONDS],
+  );
+  if (recorded.rowCount !== 1) return null;
   return reply.jwtSign(
-    { sub: user.id, username: user.username, role: "player", typ: "refresh", jti: randomUUID() },
+    { sub: user.id, username: user.username, role: "player", typ: "refresh", jti },
     { expiresIn: REFRESH_TOKEN_TTL },
   );
+}
+
+/**
+ * Atomically consume a refresh jti. Returns its family when the token was live and
+ * unused. Otherwise (already consumed, revoked, expired or unknown) the whole family
+ * is revoked and null is returned.
+ */
+async function consumeRefreshToken(db: Pool, jti: string, userId: string): Promise<string | null> {
+  const consumed = await db.query<{ family_id: string }>(
+    `UPDATE auth_refresh_tokens SET consumed_at = CURRENT_TIMESTAMP
+     WHERE jti = $1 AND user_id = $2 AND consumed_at IS NULL AND revoked_at IS NULL
+       AND expires_at > CURRENT_TIMESTAMP
+     RETURNING family_id`,
+    [jti, userId],
+  );
+  if (consumed.rows[0]) return consumed.rows[0].family_id;
+  await db.query(
+    `UPDATE auth_refresh_tokens SET revoked_at = COALESCE(revoked_at, CURRENT_TIMESTAMP)
+     WHERE family_id IN (SELECT family_id FROM auth_refresh_tokens WHERE jti = $1 AND user_id = $2)`,
+    [jti, userId],
+  );
+  return null;
 }
 
 /**
@@ -128,7 +169,7 @@ export async function registerAuthRoutes(
         response: {
           201: {
             type: "object",
-            required: ["accessToken", "user"],
+            required: ["accessToken", "refreshToken", "user"],
             properties: {
               accessToken: { type: "string" },
               refreshToken: { type: "string" },
@@ -174,7 +215,8 @@ export async function registerAuthRoutes(
 
         const user = result.rows[0];
         const accessToken = await signAccessToken(reply, user);
-        const refreshToken = await signPlayerRefreshToken(reply, user);
+        const refreshToken = await signPlayerRefreshToken(reply, db, user);
+        if (!refreshToken) throw new Error("REFRESH_TOKEN_ISSUE_FAILED");
 
         return reply.code(201).send({ accessToken, refreshToken, user });
       } catch (error) {
@@ -224,7 +266,8 @@ export async function registerAuthRoutes(
       }
 
       const accessToken = await signAccessToken(reply, user);
-      const refreshToken = await signPlayerRefreshToken(reply, user);
+      const refreshToken = await signPlayerRefreshToken(reply, db, user);
+      if (!refreshToken) throw new Error("REFRESH_TOKEN_ISSUE_FAILED");
       return { accessToken, refreshToken, user: { id: user.id, username: user.username, email: user.email } };
     },
   );
@@ -279,15 +322,19 @@ export async function registerAuthRoutes(
       },
     },
     async (request, reply) => {
-      let payload: { sub?: string; role?: string; typ?: string };
+      let payload: { sub?: string; role?: string; typ?: string; jti?: unknown };
       try {
         payload = app.jwt.verify(request.body.refreshToken);
       } catch {
         return invalidCredentials(reply);
       }
-      if (payload.typ !== "refresh" || payload.role !== "player" || typeof payload.sub !== "string" || payload.sub.length === 0) {
+      if (payload.typ !== "refresh" || payload.role !== "player" || typeof payload.sub !== "string" || !UUID_PATTERN.test(payload.sub)) {
         return invalidCredentials(reply);
       }
+      if (typeof payload.jti !== "string" || !UUID_PATTERN.test(payload.jti)) return invalidCredentials(reply);
+      // Single use: a replayed or concurrently reused refresh token revokes its family.
+      const familyId = await consumeRefreshToken(db, payload.jti, payload.sub);
+      if (!familyId) return invalidCredentials(reply);
       const result = await db.query<Pick<UserRow, "id" | "username" | "email">>(
         "SELECT id, username, email FROM users WHERE id = $1",
         [payload.sub],
@@ -295,7 +342,8 @@ export async function registerAuthRoutes(
       const user = result.rows[0];
       if (!user) return invalidCredentials(reply);
       const accessToken = await signAccessToken(reply, user, "player");
-      const refreshToken = await signPlayerRefreshToken(reply, user);
+      const refreshToken = await signPlayerRefreshToken(reply, db, user, familyId);
+      if (!refreshToken) return invalidCredentials(reply);
       return { accessToken, refreshToken };
     },
   );
@@ -337,11 +385,8 @@ export async function registerAuthRoutes(
       },
     },
     async (request: FastifyRequest, reply) => {
-      try {
-        await request.jwtVerify();
-      } catch {
-        return invalidCredentials(reply);
-      }
+      // Player access tokens only; refresh and admin JWTs are rejected (issue #255).
+      if (!(await verifyGameplayRequest(request))) return invalidCredentials(reply);
 
       const result = await db.query<Pick<UserRow, "id" | "username" | "email">>(
         "SELECT id, username, email FROM users WHERE id = $1 LIMIT 1",
