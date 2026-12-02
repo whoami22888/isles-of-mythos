@@ -25,6 +25,9 @@ export function meetsCitadelSoftWallResourceGate(storage: SoftWallResources): bo
 }
 
 export function meetsCitadelSoftWallBadgeGate(badges: bigint | number): boolean {
+  // Badges are whole counts. A fractional, NaN or infinite number would make BigInt()
+  // throw RangeError; such a value cannot prove the gate, so fail closed instead.
+  if (typeof badges === "number" && !Number.isSafeInteger(badges)) return false;
   return BigInt(badges) >= BigInt(CITADEL_SOFT_WALL_BADGES);
 }
 
