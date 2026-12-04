@@ -5,7 +5,8 @@ import { runInNewContext } from "node:vm";
 import {
   BASE_CHECKS, CODEX_REVIEWER, changedPaths, modifiesProtectedVerification, applicableChecks, visualRequired,
   trustedCodexReceipt, codexReviewsPassed, hasUndispositionedBlockingCodexReview,
-  hasBlockingCodexFinding, collectReviewThreads, requiredRunsPassed, resolveMergeability
+  hasBlockingCodexFinding, collectReviewThreads, requiredRunsPassed, resolveMergeability,
+  WORLD_CONTENT_PATHS, PENDING_WORKFLOW_FILES
 } from "./auto-merge-gate.mjs";
 
 const sha = "a".repeat(40);
@@ -489,4 +490,27 @@ test("IOM-07 mobile frame evidence workflow trigger closure is fail-closed", () 
   assert.ok(workflow.includes("res://tests/mobile_frame_metrics_test.gd"));
   assert.ok(workflow.includes("res://tests/mobile_frame_capture.gd"));
   assert.ok(workflow.includes("scripts/validate_iom07_frame_evidence.py"));
+});
+
+test("world content paths still require the world content workflow (regression from main merge)", () => {
+  for (const path of WORLD_CONTENT_PATHS) {
+    assert.ok(applicableChecks([path]).includes("Isles world content and source harvest"), path);
+  }
+  const workflow = readFileSync(".github/workflows/verified-codex-auto-merge.yml", "utf8");
+  assert.match(workflow, /"Isles world content and source harvest"/);
+});
+
+test("a check whose workflow is not on trusted main yet is not required (Codex #205)", () => {
+  const coastal = "client-godot/project.godot";
+  assert.ok(applicableChecks([coastal]).includes("IOM-07 real moving coastal scene profiler"));
+  const pending = applicableChecks([coastal], { hasWorkflow: name => !(name in PENDING_WORKFLOW_FILES) });
+  assert.ok(!pending.includes("IOM-07 real moving coastal scene profiler"));
+  assert.ok(pending.includes("CI"));
+  assert.deepEqual(Object.keys(PENDING_WORKFLOW_FILES), ["IOM-07 real moving coastal scene profiler"]);
+});
+
+test("resolving a review thread re-evaluates the gate (Codex #205)", () => {
+  const workflow = readFileSync(".github/workflows/verified-codex-auto-merge.yml", "utf8");
+  assert.match(workflow, /pull_request_review_thread:\n\s+types: \[resolved, unresolved\]/);
+  assert.match(workflow, /github\.event_name == 'pull_request_review_thread'/);
 });

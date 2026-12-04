@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Trusted-main, fail-closed Codex review/CI/visual integration gate.
 // Runs with a short-lived GitHub token, never executing files from a pull-request head.
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -159,7 +160,15 @@ export function modifiesProtectedVerification(paths) {
     p.startsWith(".github/actions/"));
 }
 
-export function applicableChecks(paths) {
+// Checks whose workflow is not on the trusted default branch yet. Requiring a check that no workflow can
+// produce would reject every matching PR forever (Codex #205). The gate runs from a trusted main checkout,
+// so a check becomes mandatory automatically once its workflow file lands on main.
+export const PENDING_WORKFLOW_FILES = Object.freeze({
+  "IOM-07 real moving coastal scene profiler": ".github/workflows/iom07-moving-coastal-profile.yml"
+});
+const workflowOnTrustedMain = name => !(name in PENDING_WORKFLOW_FILES) || existsSync(PENDING_WORKFLOW_FILES[name]);
+
+export function applicableChecks(paths, { hasWorkflow = () => true } = {}) {
   if (!Array.isArray(paths) || paths.some(p => typeof p !== "string")) throw Error("Invalid changed paths");
   const required = new Set(BASE_CHECKS);
   if (paths.some(p => p.startsWith("client-godot/") || p === ".github/workflows/godot-iom-00.yml"))
@@ -175,7 +184,9 @@ export function applicableChecks(paths) {
   if (paths.some(p => IOM07_FRAME_PATHS.has(p) ||
       /^client-godot\/tests\/mobile_frame_[^/]*\.gd$/.test(p)))
     required.add("IOM-07 mobile frame evidence");
-  if (paths.some(p => IOM07_COAST_PATHS.has(p) ||
+  if (paths.some(p => WORLD_CONTENT_PATHS.has(p)))
+    required.add("Isles world content and source harvest");
+  if (hasWorkflow("IOM-07 real moving coastal scene profiler") && paths.some(p => IOM07_COAST_PATHS.has(p) ||
       IOM07_COAST_PATH_PREFIXES.some(prefix => p.startsWith(prefix))))
     required.add("IOM-07 real moving coastal scene profiler");
   if (paths.some(p => COASTAL_FX_PATHS.has(p) ||
@@ -454,7 +465,7 @@ async function main() {
     reject("Protected workflow, verification policy or gate changed: manual owner integration required");
     return;
   }
-  const required = applicableChecks(paths);
+  const required = applicableChecks(paths, { hasWorkflow: workflowOnTrustedMain });
   const runs = await pages("/actions/runs?head_sha=" + sha + "&event=pull_request", "workflow_runs");
   const checks = requiredRunsPassed(runs, required, sha);
   if (!checks.pass) { reject(checks.reason); return; }
