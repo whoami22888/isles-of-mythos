@@ -22,8 +22,17 @@ function parseDatabasePoolMax(value: string | undefined): number {
   return max;
 }
 
-function parseEnvironment(value: string | undefined): "development" | "test" | "production" {
-  const environment = value ?? "development";
+function parseEnvironment(
+  value: string | undefined,
+  nodeEnv: string | undefined,
+): "development" | "test" | "production" {
+  const explicit = value?.trim();
+  // The runtime image sets NODE_ENV=production. If ENVIRONMENT is forgotten there, silently
+  // falling back to "development" would accept the built-in JWT secret and default database URL.
+  if (!explicit && nodeEnv === "production") {
+    throw new Error("ENVIRONMENT must be set explicitly when NODE_ENV=production");
+  }
+  const environment = explicit || "development";
   if (environment === "development" || environment === "test" || environment === "production") {
     return environment;
   }
@@ -51,7 +60,7 @@ function parseAdminUserIds(value: string | undefined): ReadonlySet<string> {
   return ids;
 }
 
-const environment = parseEnvironment(process.env.ENVIRONMENT);
+const environment = parseEnvironment(process.env.ENVIRONMENT, process.env.NODE_ENV);
 
 const databaseUrl = process.env.DATABASE_URL?.trim() ?? "";
 const jwtSecret = process.env.JWT_SECRET ?? "";
@@ -61,6 +70,10 @@ if (environment === "production" && !databaseUrl) {
 }
 if (environment === "production" && jwtSecret.length < 32) {
   throw new Error("JWT_SECRET must be at least 32 characters in production");
+}
+// Without Redis, anti-cheat detection state and the session buffer are process-local only (#225).
+if (environment === "production" && !process.env.REDIS_URL?.trim()) {
+  throw new Error("REDIS_URL is required in production");
 }
 
 export const config = {
