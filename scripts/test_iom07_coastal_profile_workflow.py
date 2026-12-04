@@ -21,6 +21,9 @@ REQUIRED_PULL_REQUEST_PATHS = {
     "client-godot/tests/coastal_ocean_integration_test.gd",
     "client-godot/tests/coastal_ship_fx_integration_test.gd",
     "scripts/test_iom07_coastal_profile_workflow.py",
+    # Preloaded by ship_wake_effect.gd / ship_bow_spray_effect.gd; they change the benchmarked GPU load.
+    "client-godot/shaders/ship_wake_foam.gdshader",
+    "client-godot/shaders/ship_bow_spray.gdshader",
 }
 
 
