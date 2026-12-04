@@ -61,6 +61,6 @@ describe('Gate 10 guilds',()=>{
       expect(transactionIds.length).toBeGreaterThanOrEqual(5);
       expect(new Set(transactionIds).size).toBe(transactionIds.length);
       const app2=await buildApp({db});try{const restarted=await new GuildStore(db).get(owner);expect(restarted.id).toBe(guild.id);expect(restarted.infrastructure.find(x=>x.structureType==='guild_hall')?.level).toBe(2);}finally{await app2.close();}
-    }finally{await db.end();if(app.server.listening)await app.close();}
+    }finally{await app.close();await db.end();}
   });
 });

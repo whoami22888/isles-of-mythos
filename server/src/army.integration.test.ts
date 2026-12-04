@@ -39,6 +39,6 @@ describe("Gate 11 tactical armies",()=>{
       const acted=await armies.action(user,battle.id,trained.units[0]?.id ?? (()=>{throw new Error("TRAINED_UNIT_MISSING")})(),"ability",enemyId);expect(acted.turn).toBe(1);
       const after=await armies.turn(user,battle.id);expect(after.turn).toBeGreaterThan(1);
       const reloaded=await armies.get(user,a.id);expect(reloaded.garrisonBaseIds).toContain(baseId);
-    }finally{await db.end();if(app.server.listening)await app.close();}
+    }finally{await app.close();await db.end();}
   });
 });

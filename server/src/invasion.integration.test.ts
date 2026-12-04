@@ -64,6 +64,6 @@ describe("Gate 13 invasion persistence",()=>{
     expect(inventory.rows[0]?.inventory["resource.steel"]).toBeGreaterThan(0);
     expect(inventory.rows[0]?.inventory["treasure.map.high-tier"]).toBeGreaterThan(0);
    }finally{await db2.end();}
-  }finally{await db.end();if(app.server.listening)await app.close();}
+  }finally{await app.close();await db.end();}
  });
 });
