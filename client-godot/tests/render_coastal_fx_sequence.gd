@@ -4,6 +4,7 @@ extends SceneTree
 ## No generated image is suitable for owner-facing display without review.
 
 const FRAME_COUNT := 72
+const Dressing := preload("res://scripts/tropical_bay_dressing.gd")
 var _previous_bytes := PackedByteArray()
 var _changed_frames := 0
 
@@ -87,6 +88,9 @@ func _record() -> void:
             var stage := smoothstep(0.0, 1.0, (progress - 0.5) * 2.0)
             scene.cinematic_camera.position = waypoint_a.lerp(waypoint_b, stage)
         ocean_material.set_shader_parameter("capture_time_seconds", float(frame_number) / 24.0)
+        # Foliage wind must follow the same logical clock as the ocean, or partitions rendered by
+        # independent workers would show the palms at unrelated TIME values (Codex #281).
+        Dressing.set_capture_time(scene, float(frame_number) / 24.0)
         integration.advance_visual_demo(1.0 / 24.0)
         if not scene.frame_ship_cinematic(scene.cinematic_camera, scene.cinematic_camera.global_position):
             _fail("Imported ship has no valid full 3D visual bounds")

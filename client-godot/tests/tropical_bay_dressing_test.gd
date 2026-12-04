@@ -42,6 +42,13 @@ func run() -> void:
 				"foliage accepts a deterministic capture clock") and ok
 			shader_material.set_shader_parameter("capture_time_seconds", -1.0)
 	var dressing_script = load("res://scripts/tropical_bay_dressing.gd")
+	# Fixed-step captures drive every foliage material from one logical clock (Codex #281).
+	ok = _check(dressing_script.set_capture_time(scene, 2.5) == 2, "capture clock reaches palms and grass") and ok
+	for foliage in [palms, grass]:
+		if foliage and foliage.material_override:
+			ok = _check(is_equal_approx(float(foliage.material_override.get_shader_parameter("capture_time_seconds")), 2.5),
+				"foliage follows the capture clock") and ok
+	ok = _check(dressing_script.set_capture_time(scene, -1.0) == 2, "capture clock can return to live TIME") and ok
 	ok = _check(dressing_script.palm_triangle_count() < 120, "palm mesh stays cheap") and ok
 	ok = _check(scene.get_node_or_null("TropicalBayDressing/DistantVolcano") != null, "volcano landmark") and ok
 	ok = _check(scene.get_node_or_null("TropicalBayDressing/HazyIslets") != null, "distant islets") and ok

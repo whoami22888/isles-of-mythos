@@ -28,6 +28,19 @@ static func attach(coast: Node3D) -> void:
 	root.add_child(_distant_islands())
 
 
+## Drives every wind-animated foliage material under `root` from a logical capture clock.
+## Pass a negative value to return to live engine TIME. Returns how many materials were set.
+static func set_capture_time(root: Node, seconds: float) -> int:
+	var updated := 0
+	if root == null:
+		return updated
+	for node in root.find_children("*", "MultiMeshInstance3D", true, false):
+		var material := (node as MultiMeshInstance3D).material_override as ShaderMaterial
+		if material != null and material.shader == FOLIAGE_WIND_SHADER:
+			material.set_shader_parameter("capture_time_seconds", seconds)
+			updated += 1
+	return updated
+
 static func palm_triangle_count() -> int:
 	return _count_triangles(_palm_mesh())
 
