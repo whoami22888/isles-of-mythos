@@ -5,7 +5,9 @@ import { createHash } from "node:crypto";
 const shaRE = /^[0-9a-f]{40}$/i;
 const allowedReviewActions = new Set(["submitted", "edited", "dismissed"]);
 const allowedCommentActions = new Set(["created", "edited", "deleted"]);
-const relevantConclusions = new Set(["failure", "timed_out", "cancelled", "action_required"]);
+// Keep in sync with the job-level `if` in .github/workflows/automated-review-repair.yml (asserted by tests).
+export const RELEVANT_RUN_CONCLUSIONS = Object.freeze(["failure", "timed_out", "cancelled", "action_required"]);
+const relevantConclusions = new Set(RELEVANT_RUN_CONCLUSIONS);
 
 function pullRequestIdentity(event) {
   if (event?.eventName === "workflow_run" || event?.type === "workflow_run") {
