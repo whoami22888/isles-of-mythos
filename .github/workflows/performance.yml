@@ -109,12 +109,14 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/trivy-cache"
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/work" -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" -w /work docker.io/aquasec/trivy@sha256:a22415a38938a56c379387a8163fcb0ce38b10ace73e593475d3658d578b2436 image --scanners vuln --format cyclonedx --output postgres.sbom.cdx.json "$POSTGRES_IMAGE"
+      # Only CVE-2026-107494 and CVE-2026-124709 (OpenSSL QUIC DoS; PostgreSQL does not use QUIC)
+      # are ignored, via .trivyignore.yaml, until 2027-02-02. Reason and PG19 upgrade plan: issue #349.
       - name: Fail on high or critical PostgreSQL vulnerabilities
         env:
           POSTGRES_IMAGE: cgr.dev/chainguard/postgres@sha256:fb42fe07f31379928ffb2fcb9acb903eb40e7e821b562f16809a45bc86097289
         run: |
           set -euo pipefail
-          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/work" -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" -w /work docker.io/aquasec/trivy@sha256:a22415a38938a56c379387a8163fcb0ce38b10ace73e593475d3658d578b2436 image --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL --format table --output postgres-vulnerability-report.txt --exit-code 1 "$POSTGRES_IMAGE"
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/work" -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" -w /work docker.io/aquasec/trivy@sha256:a22415a38938a56c379387a8163fcb0ce38b10ace73e593475d3658d578b2436 image --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL --ignorefile /work/.trivyignore.yaml --format table --output postgres-vulnerability-report.txt --exit-code 1 "$POSTGRES_IMAGE"
       - name: Print PostgreSQL vulnerability report
         if: always()
         run: cat postgres-vulnerability-report.txt || true
