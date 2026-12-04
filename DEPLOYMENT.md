@@ -9,7 +9,9 @@ The repository includes a multi-stage backend Docker image and Compose deploymen
 Required production variables:
 - POSTGRES_PASSWORD
 - DATABASE_URL
-- JWT_SECRET
+- JWT_SECRET (at least 32 characters)
+- ENVIRONMENT=production (required explicitly; the server refuses to start when NODE_ENV=production and ENVIRONMENT is unset)
+- REDIS_URL (required in production; Compose sets it to the bundled `redis` service)
 - ADMIN_USER_IDS (optional; comma-separated admin UUIDs, empty by default)
 - CORS_ORIGIN
 - PUBLIC_DOMAIN
