@@ -20,6 +20,7 @@ import { registerGuildObjectiveRoutes } from "./guild-objectives.js";
 import { registerPurchaseRoutes } from "./economy/purchase_handler.js";
 import { registerNpcCrewRoutes } from "./economy/npc_crew_store.js";
 import { log } from "./logger.js";
+import { BackgroundTaskTracker } from "./background-tasks.js";
 import { parseClientMessage, type ServerMessage } from "./protocol.js";
 import { PLAYER_MAX_HEALTH, PlayerStore, serializePlayerState } from "./player.js";
 import { applyAuthoritativeRespawn, hasSpawnGrace, nextRespawnAt, safeSpawnPoint, SPAWN_GRACE_MS } from "./player-respawn.js";
@@ -86,6 +87,8 @@ function sendCreatureSnapshot(socket: WebSocket, ownedCreatures: readonly unknow
 }
 
 const SLOW_MUTATION_THRESHOLD_MS = 50;
+// Bounded so a wedged query cannot hang shutdown forever; on timeout onClose fails closed and keeps the pool open.
+const BACKGROUND_TASK_DRAIN_TIMEOUT_MS = 15_000;
 
 function emitSlowMutation(action: string, snapshot: MutationTimingSnapshot, db: Pool): void {
   if (snapshot.totalMs < SLOW_MUTATION_THRESHOLD_MS) return;
@@ -312,6 +315,10 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   const pendingCreatureOperations = new Map<string, Promise<void>>();
   const pendingPlayerUnloads = new Map<string, Promise<void>>();
   let shuttingDown = false;
+  // Detached periodic DB work; onClose drains it before persisting state and closing the pool (#211).
+  const backgroundTasks = new BackgroundTaskTracker((event, error) => {
+    log(event, { message: error instanceof Error ? error.message : String(error) });
+  });
   let authenticatedSocketCount = 0;
   const app = Fastify({ logger: false });
 
@@ -540,11 +547,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   const BASE_SIMULATION_TICK_MS = 250;
 
   app.addHook("onListen", () => {
-  void ensureCapturedWorldCreaturesLoaded().catch((error) => {
-    log("captured_world_creatures_load_failed", {
-      message: error instanceof Error ? error.message : String(error),
-    });
-  });
+  backgroundTasks.run("captured_world_creatures_load_failed", () => ensureCapturedWorldCreaturesLoaded());
   heartbeat = setInterval(() => {
     for (const socket of sockets) {
       if (socket.readyState === socket.OPEN) socket.ping();
@@ -553,20 +556,21 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   heartbeat.unref();
 
   survivalTick = setInterval(() => players.tick(1), 1_000);
-  breedingTick = setInterval(() => { void breeding.completeDue().catch((error) => log("breeding_completion_failed",{message:error instanceof Error?error.message:String(error)})); }, 1_000);
-  navalFireTick = setInterval(() => { void naval.tickFires().catch((error) => log("naval_fire_tick_failed",{message:error instanceof Error?error.message:String(error)})); }, 1_000);
-  invasionTick = setInterval(() => { void invasions.tick().catch((error) => log("invasion_tick_failed",{message:error instanceof Error?error.message:String(error)})); }, 1_000);
-  auctionTick = setInterval(() => { void auctions.tick().catch((error) => log("auction_tick_failed",{message:error instanceof Error ? error.message : String(error)})); }, 5_000);
+  breedingTick = setInterval(() => { backgroundTasks.run("breeding_completion_failed", () => breeding.completeDue()); }, 1_000);
+  navalFireTick = setInterval(() => { backgroundTasks.run("naval_fire_tick_failed", () => naval.tickFires()); }, 1_000);
+  invasionTick = setInterval(() => { backgroundTasks.run("invasion_tick_failed", () => invasions.tick()); }, 1_000);
+  auctionTick = setInterval(() => { backgroundTasks.run("auction_tick_failed", () => auctions.tick()); }, 5_000);
   endgameTick = setInterval(() => {
-    void Promise.all([endgame.tick(),endgame.spawnCreaturesIfNeeded()]).catch((error)=>log("endgame_tick_failed",{message:error instanceof Error?error.message:String(error)}));
+    backgroundTasks.run("endgame_tick_failed", () => Promise.all([endgame.tick(), endgame.spawnCreaturesIfNeeded()]));
   },5_000);
-  territorySeasonTick = setInterval(() => { void territorySeasons.tick().catch((error)=>log("territory_season_tick_failed",{message:error instanceof Error?error.message:String(error)})); },60_000);
+  territorySeasonTick = setInterval(() => { backgroundTasks.run("territory_season_tick_failed", () => territorySeasons.tick()); },60_000);
   worldEventTick = setInterval(() => {
-    void worldEvents.tick().then(async(changed)=>{
-      if(changed===0) return;
-      const events=await worldEvents.listActive();
-      for(const socket of sockets) send(socket,{type:"world_event_list",requestId:"system",events});
-    }).catch((error)=>log("world_event_tick_failed",{message:error instanceof Error?error.message:String(error)}));
+    backgroundTasks.run("world_event_tick_failed", async () => {
+      const changed = await worldEvents.tick();
+      if (changed === 0) return;
+      const events = await worldEvents.listActive();
+      for (const socket of sockets) send(socket, { type: "world_event_list", requestId: "system", events });
+    });
   },1_000);
   navalFireTick.unref();
   invasionTick.unref();
@@ -761,23 +765,21 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   scheduleAuthoritativeSimulation();
 
   persistenceTick = setInterval(() => {
-    void Promise.all([players.persistDirty(), creatures.persistDirty(), bases.processAll()]).catch((error) => {
-      log("player_persistence_failed", {
-        message: error instanceof Error ? error.message : String(error),
-      });
-    });
+    backgroundTasks.run("player_persistence_failed", () =>
+      Promise.all([players.persistDirty(), creatures.persistDirty(), bases.processAll()]),
+    );
   }, 10_000);
   persistenceTick.unref();
 
   });
   
   app.addHook("onClose", async () => {
+    shuttingDown = true;
     if (invasionTick) clearInterval(invasionTick);
     if (auctionTick) clearInterval(auctionTick);
     if (worldEventTick) clearInterval(worldEventTick);
     if (endgameTick) clearInterval(endgameTick);
     if (territorySeasonTick) clearInterval(territorySeasonTick);
-    shuttingDown = true;
     if (heartbeat) clearInterval(heartbeat);
     if (survivalTick) clearInterval(survivalTick);
     if (breedingTick) clearInterval(breedingTick);
@@ -789,6 +791,12 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     // but never tear down the pool under a live transaction, and surface the failure to the caller.
     let tickUnsettled: Error | undefined;
     try { await realmAiScheduler?.stop(); } catch (error) { tickUnsettled = error instanceof Error ? error : new Error(String(error)); }
+    // Clearing an interval does not cancel a tick already in flight. Wait for those before the
+    // final persist (no concurrent persistDirty/persistAll) and before the pool is closed (#211).
+    if (!(await backgroundTasks.close(BACKGROUND_TASK_DRAIN_TIMEOUT_MS))) {
+      log("background_tasks_unsettled", { pending: backgroundTasks.size, timeoutMs: BACKGROUND_TASK_DRAIN_TIMEOUT_MS });
+      tickUnsettled ??= new Error(`background tasks still running after ${BACKGROUND_TASK_DRAIN_TIMEOUT_MS} ms`);
+    }
     await players.persistAll();
     await creatures.persistAll();
     await bases.processAll();

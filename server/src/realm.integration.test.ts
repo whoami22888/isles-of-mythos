@@ -34,6 +34,6 @@ describe("Gate 12 realms",()=>{
    expect((await realms.routes()).some(x=>x.id===route)).toBe(true);
    await realms.tickAI();
    expect((await realms.list()).every(x=>BigInt(x.economy)>=0n&&BigInt(x.military_strength)>=0n)).toBe(true);
-  }finally{await db.end();if(app.server.listening)await app.close();}
+  }finally{await app.close();await db.end();}
  });
 });
