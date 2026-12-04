@@ -32,7 +32,7 @@ describe("Gate 9 ships",()=>{
       const inventory=await store.inventory(user,ship.id);expect(inventory.find(i=>i.itemId===CANNONBALL_ITEM)?.quantity).toBe(8);
       await db.query("UPDATE player_ships SET last_sailed_at=now()-interval '10 seconds' WHERE id=$1",[ship.id]);const moved=await store.sail(user,ship.id,1,0);expect(moved.x).toBeGreaterThan(0);expect(moved.fuel).toBeLessThan(ship.fuel);
       const persisted=await store.list(user);expect(persisted[0]?.x).toBe(moved.x);expect(f.baseId).toBeTruthy();
-    }finally{await db.end();await app.close();}
+    }finally{await app.close();await db.end();}
   });
   it("assigns a creature crew member and resolves transactional naval cannon damage",async()=>{
     const app=await buildApp();const db=createDbPool();try{
@@ -47,6 +47,6 @@ describe("Gate 9 ships",()=>{
       await db.query("UPDATE player_ships SET x=0,y=20,heading=0 WHERE id=$1",[defender.id]);
       const result=await naval.fireCannon(attackerUser,attacker.id,defender.id);expect(result.damage).toBeGreaterThan(0);expect(result.target.hull).toBeLessThan(defender.hull);expect(result.side).toBe("port");expect(result.cooldownMs).toBe(1000);
       await expect(naval.fireCannon(attackerUser,attacker.id,defender.id)).rejects.toThrow("CANNON_COOLDOWN");
-    }finally{await db.end();await app.close();}
+    }finally{await app.close();await db.end();}
   });
 });

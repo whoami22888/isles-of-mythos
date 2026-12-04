@@ -91,7 +91,7 @@ describe("creature foundation",()=>{
         await new Promise(r=>setTimeout(r,50));
       }
       expect(persistedRow).toMatchObject({tame_progress:100,party_slot:0,ai_mode:"stay"});
-    }finally{socket.close();randomSpy.mockRestore();await db.end();await app.close();}
+    }finally{socket.close();randomSpy.mockRestore();await app.close();await db.end();}
   });
   it("deduplicates concurrent tame requests and consumes one feed",async()=>{
     const app=await buildApp(); const unique=Date.now();
@@ -131,7 +131,7 @@ describe("creature foundation",()=>{
         const inventory=await db.query<{feeds:string|null}>("SELECT inventory->>'creature.feed' AS feeds FROM player_profiles WHERE user_id=$1",[userId]);
         expect(Number(inventory.rows[0]?.feeds)).toBe(3);
       }finally{socket.close();await new Promise<void>((resolve)=>socket.once("close",()=>resolve()));}
-    }finally{await db.end();await app.close();}
+    }finally{await app.close();await db.end();}
   });
 
   it("does not respawn a captured world source after server restart",async()=>{
@@ -188,7 +188,7 @@ describe("creature foundation",()=>{
       const row=await db.query<{feeds:string|null;tame_progress:number}>("SELECT (SELECT inventory->>'creature.feed' FROM player_profiles WHERE user_id=$1) AS feeds,tame_progress FROM player_creatures WHERE id=$2",[intruderId,creatureId]);
       expect(row.rows[0]?.feeds).toBe("4");
       expect(row.rows[0]?.tame_progress).toBe(25);
-    }finally{await db.end();await app.close();}
+    }finally{await app.close();await db.end();}
   });
 
   it("serializes creature inventory mutation before disconnect unload",async()=>{
@@ -216,7 +216,7 @@ describe("creature foundation",()=>{
       await unload;
       const persisted=await db.query<{orbs:string|null}>("SELECT inventory->>'capture.orb' AS orbs FROM player_profiles WHERE user_id=$1",[userId]);
       expect(Number(persisted.rows[0]?.orbs)).toBe(2);
-    }finally{await db.end();await app.close();}
+    }finally{await app.close();await db.end();}
   });
 
   it("rejects concurrent capture of one wild spawn across owners",async()=>{
@@ -238,6 +238,6 @@ describe("creature foundation",()=>{
       expect(rejected&&rejected.reason instanceof Error?rejected.reason.message:rejected).toBe("CREATURE_ALREADY_CAPTURED");
       const ownership=await db.query<{count:string}>("SELECT COUNT(*)::text AS count FROM player_creatures WHERE wild_source_id=$1",[target.id]);
       expect(Number(ownership.rows[0]?.count)).toBe(1);
-    }finally{await db.end();await app.close();}
+    }finally{await app.close();await db.end();}
   });
 });

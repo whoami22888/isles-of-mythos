@@ -22,6 +22,13 @@ concurrency:
 jobs:
   classify:
     name: Classify and deduplicate event
+    # #242: GitHub cannot filter workflow_run triggers by conclusion, so every green upstream run
+    # (about 97% of completions) used to check out, install Node and run the contract tests only to
+    # report "ignored". Skip the job for workflow_run events that normalizeEvent() can never treat
+    # as relevant: not a pull_request run, or a conclusion outside RELEVANT_RUN_CONCLUSIONS.
+    # Reviews and review comments are unaffected and still classified fail-closed in-job.
+    if: >-
+      ${{ github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'pull_request' && contains(fromJSON('["failure","timed_out","cancelled","action_required"]'), github.event.workflow_run.conclusion)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
