@@ -55,6 +55,8 @@ const IOM07_COAST_PATHS = new Set([
   "client-godot/scripts/realistic_coastal_slice.gd",
   "client-godot/scripts/ship_wake_effect.gd",
   "client-godot/scripts/ship_bow_spray_effect.gd",
+  "client-godot/shaders/ship_wake_foam.gdshader",
+  "client-godot/shaders/ship_bow_spray.gdshader",
   "client-godot/scenes/realistic_coastal_fx_slice.tscn",
   "client-godot/shaders/ocean_surface.gdshader",
   "scripts/validate_iom07_coastal_profile.py",
