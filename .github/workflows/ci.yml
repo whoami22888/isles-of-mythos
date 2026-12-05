@@ -142,6 +142,8 @@ jobs:
           python3 -m unittest discover -s scripts -p "test_verify_build_acceptance.py"
           python3 scripts/check_workflow_matrices.py
           python3 -m unittest discover -s tools -p "test_orchestrator.py"
+          python3 -m unittest discover -s scripts -p "test_validate_b014_scenarios.py"
+          python3 scripts/validate_b014_scenarios.py --strict
 
       - name: Install pinned Godot 4.7.2 for the Fastify-Godot end-to-end test
         shell: bash
