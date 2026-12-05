@@ -17,7 +17,6 @@ import { registerCitadelRoutes } from "./citadel.js";
 import { registerMythosCompanionRoutes } from "./mythos-companion.js";
 import { registerExpeditionRoutes } from "./expeditions.js";
 import { registerGuildObjectiveRoutes } from "./guild-objectives.js";
-import { registerPurchaseRoutes } from "./economy/purchase_handler.js";
 import { registerNpcCrewRoutes } from "./economy/npc_crew_store.js";
 import { log } from "./logger.js";
 import { BackgroundTaskTracker } from "./background-tasks.js";
@@ -962,7 +961,6 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     },
   );
 
-  registerPurchaseRoutes(app, db, players);
   registerNpcCrewRoutes(app, db, players);
 
   app.get("/ws", { websocket: true, config: { rateLimit: { max: 2000, timeWindow: "1 minute" } } }, (socket: WebSocket) => {
