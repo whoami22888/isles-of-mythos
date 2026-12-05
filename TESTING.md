@@ -1,5 +1,14 @@
 # Testing
 
+## PostgreSQL 19 pin (2026-12-06, issue #349)
+
+The operational image is now
+`cgr.dev/chainguard/postgres@sha256:738852799136b43e3437575b8a972112d1f47a8c50fb5cd4b87c6900ece8e256`
+(PostgreSQL 19; linux/amd64 `sha256:7759d94313dc150f7e446982c32e969a2db3750d7e9375d569ff6986d6a96332`,
+linux/arm64 `sha256:3e77a8d7524f587a866f37961c9ee6d6c50b1e6d38162f5da6b75e34334004c7`).
+Acceptance now requires `server_version_num` in `[190000, 200000)`. The PG18 pin and range below are
+historical. This is a major-version change: existing PG18 data volumes need `docs/PG19_UPGRADE.md`.
+
 ## Required verification chain
 A phase is not verified until migrations, lint, typecheck, tests, production build and cleanup pass, with security/performance evidence where required.
 

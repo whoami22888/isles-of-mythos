@@ -1,6 +1,15 @@
 # Performance Acceptance and Container Supply-Chain Addendum
 Revision: 2026-10-12. Applies to Master Build Prompt sections 93–94 and PR #99.
 
+## PostgreSQL 19 pin (2026-12-06, issue #349)
+
+The operational image is now
+`cgr.dev/chainguard/postgres@sha256:738852799136b43e3437575b8a972112d1f47a8c50fb5cd4b87c6900ece8e256`
+(PostgreSQL 19; linux/amd64 `sha256:7759d94313dc150f7e446982c32e969a2db3750d7e9375d569ff6986d6a96332`,
+linux/arm64 `sha256:3e77a8d7524f587a866f37961c9ee6d6c50b1e6d38162f5da6b75e34334004c7`).
+Acceptance now requires `server_version_num` in `[190000, 200000)`. The PG18 pin and range below are
+historical. This is a major-version change: existing PG18 data volumes need `docs/PG19_UPGRADE.md`.
+
 ## Preserve the load matrix
 Retain the existing player matrix: 1, 50, 250 and 1,000 concurrent players. Add, do not substitute:
 - Large guild battle: at least 500 player identities and 500 persisted actions.

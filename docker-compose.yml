@@ -12,7 +12,7 @@ services:
     command: ["sh", "-c", "npm install --ignore-scripts --no-audit --no-fund && npm run dev -w client -- --host 0.0.0.0"]
 
   postgres:
-    image: cgr.dev/chainguard/postgres@sha256:fb42fe07f31379928ffb2fcb9acb903eb40e7e821b562f16809a45bc86097289
+    image: cgr.dev/chainguard/postgres@sha256:738852799136b43e3437575b8a972112d1f47a8c50fb5cd4b87c6900ece8e256
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-isles}
@@ -21,7 +21,9 @@ services:
     expose:
       - "5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      # PostgreSQL 19 cannot open a PostgreSQL 18 data directory. The PG18 volume
+      # (postgres_data) is left untouched; see docs/PG19_UPGRADE.md to move data.
+      - postgres19_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
@@ -128,6 +130,7 @@ services:
 
 volumes:
   postgres_data:
+  postgres19_data:
   caddy_data:
   caddy_config:
   prometheus_data:
