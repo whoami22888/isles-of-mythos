@@ -139,6 +139,7 @@ jobs:
           node scripts/validate_vendor_lock.js
           python3 -m unittest discover -s scripts -p "test_check_workflow_matrices.py"
           python3 -m unittest discover -s scripts -p "test_android_apk_pack.py"
+          python3 -m unittest discover -s scripts -p "test_verify_build_acceptance.py"
           python3 scripts/check_workflow_matrices.py
           python3 -m unittest discover -s tools -p "test_orchestrator.py"
 
@@ -179,6 +180,7 @@ jobs:
           "$GODOT_BIN" --headless --path client-godot --script res://tests/m_e2e_1_integration.gd
           "$GODOT_BIN" --headless --path client-godot --script res://tests/m_e2e_1_integration.gd -- --internal-gameplay-handoff
           "$GODOT_BIN" --headless --path client-godot --script res://tests/phone_handoff_regression.gd
+          "$GODOT_BIN" --headless --path client-godot --script res://tests/onboarding_sequence_test.gd
 
       - name: Run server tests (Godot end-to-end is mandatory, never skipped)
         env:

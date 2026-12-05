@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   GooglePlayBilling,
+  INVALID_PURCHASE_TOKEN,
   PURCHASE_TOKEN_CONSUMED,
   PURCHASE_TOKEN_CONSUMED_MESSAGE,
   httpStatusForBilling,
@@ -37,5 +38,18 @@ describe("Google Play billing fulfillment", () => {
       expect(billed.code).toBe(PURCHASE_TOKEN_CONSUMED);
       expect(httpStatusForBilling(billed)).toBe(400);
     }
+  });
+
+  it("maps a token rejected by Google Play to HTTP 400, not 500", async () => {
+    const billing = new GooglePlayBilling(
+      { verify: () => Promise.resolve({ ok: false, pearls: 0 }) },
+      { findToken: () => Promise.resolve(null), fulfill: () => Promise.reject(new Error("must not fulfil")) },
+    );
+    const error = await billing.fulfillPurchase({ purchaseToken: "bad", productId: "pearls_120", userId: "user-1" })
+      .then(() => null, (caught: unknown) => caught as Error & { code: string; httpStatus?: number });
+    expect(error?.code).toBe(INVALID_PURCHASE_TOKEN);
+    expect(httpStatusForBilling(error ?? {})).toBe(400);
+    expect(httpStatusForBilling({ code: INVALID_PURCHASE_TOKEN })).toBe(400);
+    expect(httpStatusForBilling({ code: "SOMETHING_ELSE" })).toBe(500);
   });
 });

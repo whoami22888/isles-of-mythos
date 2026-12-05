@@ -71,19 +71,25 @@ describe("creature snapshot: Godot client against real Fastify", () => {
       const expectedHash = createHash("sha256").update(ids.join("\n"), "utf8").digest("hex");
 
       // Cut the FIRST connection after a few creature frames (a real mid-snapshot drop).
-      let connections = 0;
-      let cutAtFrame = 0;
+      // Diagnostics are reported with the PASS assertion so a failed run shows how far it got (#245).
+      const diag = { connections: 0, cutAtFrame: 0, firstSocketFrames: 0, framesByConnection: [] as number[], closes: [] as number[] };
       app.websocketServer.on("connection", (socket: WsSocket) => {
-        connections += 1;
-        if (connections !== 1) return;
+        diag.connections += 1;
+        const index = diag.connections - 1;
+        diag.framesByConnection[index] = 0;
+        socket.on("close", (code: number) => { diag.closes.push(code); });
         const originalSend = socket.send.bind(socket) as (data: unknown, ...rest: unknown[]) => void;
-        let creatureFrames = 0;
         (socket as unknown as { send: (data: unknown, ...rest: unknown[]) => void }).send = (data: unknown, ...rest: unknown[]) => {
+          const isCreatureFrame = typeof data === "string" && /^\{"type":"creature_party(_page)?"/.test(data);
+          if (!isCreatureFrame) { originalSend(data, ...rest); return; }
+          diag.framesByConnection[index] = (diag.framesByConnection[index] ?? 0) + 1;
+          if (index !== 0) { originalSend(data, ...rest); return; }
+          diag.firstSocketFrames += 1;
           originalSend(data, ...rest);
-          if (typeof data === "string" && /^\{"type":"creature_party(_page)?"/.test(data)) {
-            creatureFrames += 1;
-            if (creatureFrames === CUT_AFTER_FRAMES) { cutAtFrame = creatureFrames; socket.terminate(); }
-          }
+          // Cut synchronously right after the third creature frame is queued, so the remaining
+          // frames of this snapshot are never sent (a real mid-snapshot drop). If the cut lands
+          // before auth_ok is observed, the client still recovers because `auth` was sent.
+          if (diag.firstSocketFrames === CUT_AFTER_FRAMES) { diag.cutAtFrame = diag.firstSocketFrames; socket.terminate(); }
         };
       });
 
@@ -95,10 +101,11 @@ describe("creature snapshot: Godot client against real Fastify", () => {
         [`ws://127.0.0.1:${address.port}/ws`, body.accessToken, String(CREATURE_COUNT), expectedHash],
         120000,
       );
-      expect(result.output).toContain("NET05_E2E PASS");
-      expect(result.code, result.output).toBe(0);
-      expect(cutAtFrame).toBe(CUT_AFTER_FRAMES);
-      expect(connections).toBeGreaterThanOrEqual(2);
+      const report = `server diagnostics ${JSON.stringify(diag)}\n${result.output}`;
+      expect(result.output, report).toContain("NET05_E2E PASS");
+      expect(result.code, report).toBe(0);
+      expect(diag.cutAtFrame, report).toBe(CUT_AFTER_FRAMES);
+      expect(diag.connections, report).toBeGreaterThanOrEqual(2);
     } finally {
       // Close the app first so its player persistence has flushed; deleting the user while
       // the server is still writing that player's rows deadlocks.

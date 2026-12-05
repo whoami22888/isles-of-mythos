@@ -1,0 +1,25 @@
+# Time-boxed Trivy exception for the pinned PostgreSQL 18 image (performance.yml).
+# Approved by the owner on 2026-12-04. Tracking: https://github.com/whoami22888/isles-of-mythos/issues/349
+#
+# Reason: openssl-4.0 4.0.3-r8 in cgr.dev/chainguard/postgres@sha256:fb42fe07… has two
+# HIGH findings, both in OpenSSL's QUIC implementation. PostgreSQL only uses TLS over TCP,
+# not OpenSSL QUIC. Chainguard ships the fix (4.0.4-r0) only in PostgreSQL 19.0 builds, and
+# there is no clean PostgreSQL 18 image to switch to. The production database volume is
+# PG18, so moving to 19 needs a planned pg_upgrade with a backup (issue #349).
+#
+# Scope: exactly these two CVE IDs on the two OpenSSL packages. No other CVE is suppressed.
+# Expiry: 2027-02-02 (60 days). Trivy ignores an entry after expired_at, so the Performance
+# gate fails again on that date unless #349 is done or the owner renews this exception.
+vulnerabilities:
+  - id: CVE-2026-107494
+    statement: "openssl QUIC frame queueing DoS; PostgreSQL does not use OpenSSL QUIC. Upgrade to PG19 tracked in #349."
+    expired_at: 2027-02-02
+    purls:
+      - "pkg:apk/wolfi/openssl-4.0-libcrypto"
+      - "pkg:apk/wolfi/openssl-4.0-libssl"
+  - id: CVE-2026-124709
+    statement: "openssl QUIC stream-handling memory leak DoS; PostgreSQL does not use OpenSSL QUIC. Upgrade to PG19 tracked in #349."
+    expired_at: 2027-02-02
+    purls:
+      - "pkg:apk/wolfi/openssl-4.0-libcrypto"
+      - "pkg:apk/wolfi/openssl-4.0-libssl"

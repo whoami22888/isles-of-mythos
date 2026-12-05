@@ -22,6 +22,10 @@ describe("Gate 13 invasion persistence",()=>{
    await db.query("INSERT INTO army_units(army_id,unit_type,category,quantity,health,max_health,attack,defense,range,speed,ability_ids) VALUES($1,'pirate_infantry','infantry',1000,100000,100000,1000,1000,1,3,'[]'::jsonb)",[army.rows[0].id]);
    const db2=createDbPool();try{
     const invasionStore=new InvasionStore(db2);
+    // Other test files' listening apps run the global 1 s invasion ticker against this database.
+    // When one of them holds this invasion's row lock, our tick() skips it (SKIP LOCKED) and a
+    // plain read can see the pre-advance phase. FOR SHARE waits for that ticker to commit first.
+    const phaseOf=async(id:string)=>(await db2.query<{phase:string}>("SELECT phase FROM invasions WHERE id=$1 FOR SHARE",[id])).rows[0]?.phase;
     const territory=(await db2.query<{id:string}>("SELECT id FROM territories WHERE name='Sunken Coast'")).rows[0];expect(territory).toBeTruthy();
     const invasion=await invasionStore.create(user,territory.id,"npc_realm",5000);
     expect(invasion.phase).toBe("WARNING");
@@ -41,11 +45,11 @@ describe("Gate 13 invasion persistence",()=>{
     expect(battleDefense.rows[0]?.ammo).toBe(9);
     const afterBattle=await invasionStore.waves(invasion.id);
     expect(afterBattle[0]?.current_health??beforeBattleHealth).toBeLessThan(beforeBattleHealth);
-    const resolution=(await invasionStore.list(territory.id))[0];expect(resolution.phase).toBe("RESOLUTION");
+    expect(await phaseOf(invasion.id)).toBe("RESOLUTION");
     await db2.query("UPDATE invasions SET phase_ends_at=CURRENT_TIMESTAMP-INTERVAL '1 second' WHERE id=$1",[invasion.id]);await invasionStore.tick();
-    const reward=(await invasionStore.list(territory.id))[0];expect(reward.phase).toBe("REWARD");
+    expect(await phaseOf(invasion.id)).toBe("REWARD");
     await db2.query("UPDATE invasions SET phase_ends_at=CURRENT_TIMESTAMP-INTERVAL '1 second' WHERE id=$1",[invasion.id]);await invasionStore.tick();
-    const cooldown=(await invasionStore.list(territory.id))[0];expect(cooldown.phase).toBe("COOLDOWN");
+    expect(await phaseOf(invasion.id)).toBe("COOLDOWN");
     await db2.query("UPDATE invasion_schedules SET next_run_at=CURRENT_TIMESTAMP-INTERVAL '1 second' WHERE territory_id=$1",[territory.id]);
     await invasionStore.tick();
     expect((await invasionStore.list(territory.id)).length).toBe(1);
@@ -60,6 +64,6 @@ describe("Gate 13 invasion persistence",()=>{
     expect(inventory.rows[0]?.inventory["resource.steel"]).toBeGreaterThan(0);
     expect(inventory.rows[0]?.inventory["treasure.map.high-tier"]).toBeGreaterThan(0);
    }finally{await db2.end();}
-  }finally{await db.end();if(app.server.listening)await app.close();}
+  }finally{await app.close();await db.end();}
  });
 });

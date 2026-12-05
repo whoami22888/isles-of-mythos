@@ -291,6 +291,11 @@ async function waitForPong(socket) {
 async function wsLoad(playerCount, users, sampleUsers, sampleNodes, cohortStart, scenario, includeGameplayMutations = true, scenarioDurationMs = durationMs) {
   const sockets = [];
   const authLatencies = [];
+  // B-010: authP95Ms spans socket creation -> auth_ok, so a 1,000-socket burst mixes connection setup,
+  // the server_ready frame and the auth round trip. Record the phases separately (diagnostic only).
+  const connectLatencies = [];
+  const readyLatencies = [];
+  const authRoundTripLatencies = [];
   const pingLatencies = [];
   const gameplayLatencies = [];
   let networkBytesSent = 0;
@@ -316,7 +321,11 @@ async function wsLoad(playerCount, users, sampleUsers, sampleNodes, cohortStart,
       const started = performance.now();
       socket.once("open", () => {
         connected++;
+        const opened = performance.now();
+        connectLatencies.push(opened - started);
         socket.once("message", raw => {
+          readyLatencies.push(performance.now() - opened);
+          let authSent = 0;
           try {
             const ready = JSON.parse(raw.toString());
             if (ready.type !== "server_ready") throw new Error("missing server_ready");
@@ -326,11 +335,14 @@ async function wsLoad(playerCount, users, sampleUsers, sampleNodes, cohortStart,
                 if (auth.type !== "auth_ok") return;
                 socket.off("message", authMessage);
                 authenticated++;
-                authLatencies.push(performance.now() - started);
+                const now = performance.now();
+                authLatencies.push(now - started);
+                authRoundTripLatencies.push(now - authSent);
               } catch { errors++; }
               remaining--;
               finish();
             });
+            authSent = performance.now();
             socket.send(JSON.stringify({ type: "auth", token: tokenFor(users[cohortStart + index]) }));
           } catch { errors++; remaining--; finish(); }
         });
@@ -399,6 +411,10 @@ async function wsLoad(playerCount, users, sampleUsers, sampleNodes, cohortStart,
     gameplayP99Ms: percentile(gameplayLatencies, 0.99),
     authP95Ms: percentile(authLatencies, 0.95),
     authP99Ms: percentile(authLatencies, 0.99),
+    connectP95Ms: percentile(connectLatencies, 0.95),
+    serverReadyP95Ms: percentile(readyLatencies, 0.95),
+    authRoundTripP50Ms: percentile(authRoundTripLatencies, 0.5),
+    authRoundTripP95Ms: percentile(authRoundTripLatencies, 0.95),
     pings, pongs, pingSuccessRate,
     pingP50Ms: percentile(pingLatencies, 0.5),
     pingP95Ms: percentile(pingLatencies, 0.95),

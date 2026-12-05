@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 
 export const SHARD_REGIONS = ["AU", "US", "EU"] as const;
 export type ShardRegion = (typeof SHARD_REGIONS)[number];
@@ -37,10 +37,25 @@ const COUNTRY_TO_REGION: Readonly<Record<string, ShardRegion>> = {
   GB: "EU", UK: "EU", DE: "EU", FR: "EU", NL: "EU", IE: "EU", ES: "EU", IT: "EU",
 };
 
+/** HMAC keys shorter than this are rejected so a placeholder can never sign live session tokens. */
+export const MIN_SHARD_TOKEN_SECRET_LENGTH = 32;
+
 export class ShardRouter {
-  constructor(private readonly tokenSecret = "dev-shard-router") {}
+  private readonly tokenSecret: string;
+
+  constructor(tokenSecret: string) {
+    // No built-in default: a publicly known fallback key would make every token forgeable.
+    if (typeof tokenSecret !== "string" || tokenSecret.length < MIN_SHARD_TOKEN_SECRET_LENGTH) {
+      throw new Error("SHARD_TOKEN_SECRET_REQUIRED");
+    }
+    this.tokenSecret = tokenSecret;
+  }
 
   route(input: RouteInput, nowMs = Date.now()): RoutedSession {
+    // ':' delimits token fields; an embedded delimiter could shift the signed region/issuedAt fields.
+    if (typeof input.userId !== "string" || input.userId.length === 0 || input.userId.includes(":")) {
+      throw new Error("INVALID_USER_ID");
+    }
     const region = this.selectRegion(input);
     const shard = SHARDS[region];
     const issuedAtMs = nowMs;
@@ -58,13 +73,15 @@ export class ShardRouter {
   verify(token: string): { userId: string; region: ShardRegion; issuedAtMs: number } | null {
     const [payload, signature] = splitToken(token);
     if (!payload || !signature) return null;
-    const expected = sign(payload, this.tokenSecret);
-    if (expected !== signature) return null;
-    const [version, userId, region, issued] = payload.split(":");
+    if (!constantTimeEqual(sign(payload, this.tokenSecret), signature)) return null;
+    const fields = payload.split(":");
+    if (fields.length !== 4) return null;
+    const [version, userId, region, issued] = fields;
     if (version !== "iom1" || !userId) return null;
     if (!SHARD_REGIONS.includes(region as ShardRegion)) return null;
+    if (!/^\d{1,16}$/.test(issued)) return null;
     const issuedAtMs = Number(issued);
-    if (!Number.isFinite(issuedAtMs)) return null;
+    if (!Number.isSafeInteger(issuedAtMs)) return null;
     return { userId, region: region as ShardRegion, issuedAtMs };
   }
 
@@ -105,6 +122,13 @@ function countryRegion(country: string | undefined): ShardRegion | null {
 
 function sign(payload: string, secret: string): string {
   return createHmac("sha256", secret).update(payload).digest("base64url");
+}
+
+function constantTimeEqual(expected: string, actual: string): boolean {
+  const a = Buffer.from(expected);
+  const b = Buffer.from(actual);
+  // Compare equal-length buffers so the comparison time does not depend on where they differ.
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 function splitToken(token: string): [string | null, string | null] {

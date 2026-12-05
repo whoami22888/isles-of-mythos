@@ -72,7 +72,7 @@ describe("Gate 9 naval mechanics",()=>{
       const ledger=await db.query<{transaction_id:string;response:{transactionId:string}}> ("SELECT transaction_id,response FROM ship_cargo_requests WHERE request_key=$1",[a+":cargo-replay"]);
       expect(ledger.rows[0]?.transaction_id).toBe(cargo.transactionId);expect(ledger.rows[0]?.response.transactionId).toBe(cargo.transactionId);
       await expect(naval.fireCannon(a,attacker.id,defender.id)).rejects.toThrow("SHIP_RETREATING");
-    }finally{await db.end();if(app.server.listening)await app.close();}
+    }finally{await app.close();await db.end();}
   });
   it("preserves fleet and cargo invariants under concurrent operations and app restart",async()=>{
     const db=createDbPool();

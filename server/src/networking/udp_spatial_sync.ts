@@ -51,10 +51,27 @@ export function encodeSpatialSnapshot(snapshot: SpatialSnapshot): Uint8Array {
   return new TextEncoder().encode(JSON.stringify(snapshot));
 }
 
+function isSpatialEntity(value: unknown): value is SpatialEntity {
+  if (!value || typeof value !== "object") return false;
+  const entity = value as Record<string, unknown>;
+  return typeof entity.id === "string"
+    && [entity.x, entity.y, entity.vx, entity.vy].every((n) => typeof n === "number" && Number.isFinite(n));
+}
+
 export function decodeSpatialSnapshot(payload: Uint8Array): SpatialSnapshot {
-  const parsed = JSON.parse(new TextDecoder().decode(payload)) as SpatialSnapshot;
-  if (!parsed || typeof parsed.sentAtMs !== "number" || !Array.isArray(parsed.entities)) {
+  // Untrusted network input: malformed UTF-8/JSON is reported with the same typed error
+  // as a bad shape, instead of escaping as a SyntaxError into the receive path.
+  let parsed: SpatialSnapshot;
+  try {
+    parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(payload)) as SpatialSnapshot;
+  } catch {
     throw new Error("INVALID_SPATIAL_SNAPSHOT");
+  }
+  if (!parsed || typeof parsed !== "object" || typeof parsed.sentAtMs !== "number" || !Array.isArray(parsed.entities)) {
+    throw new Error("INVALID_SPATIAL_SNAPSHOT");
+  }
+  for (const entity of parsed.entities as unknown[]) {
+    if (!isSpatialEntity(entity)) throw new Error("INVALID_SPATIAL_SNAPSHOT");
   }
   return parsed;
 }

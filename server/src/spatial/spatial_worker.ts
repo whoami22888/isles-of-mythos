@@ -22,19 +22,29 @@ export function tickSpatial(worker: Worker, entities: readonly SpatialEntity[], 
   workerMs: number;
 }> {
   return new Promise((resolve, reject) => {
-    const onMessage = (message: { type?: string; requestId?: number; buckets: Record<string, string[]>; entityCount: number; workerMs: number; }) => {
-      if (message?.type !== "tick-result" || message.requestId !== requestId) return;
+    const cleanup = () => {
       worker.off("message", onMessage);
       worker.off("error", onError);
+      worker.off("exit", onExit);
+    };
+    const onMessage = (message: { type?: string; requestId?: number; buckets: Record<string, string[]>; entityCount: number; workerMs: number; }) => {
+      if (message?.type !== "tick-result" || message.requestId !== requestId) return;
+      cleanup();
       resolve(message);
     };
     const onError = (error: Error) => {
-      worker.off("message", onMessage);
-      worker.off("error", onError);
+      cleanup();
       reject(error);
+    };
+    // A worker that exits without replying (clean exit or crash) must settle the tick;
+    // otherwise the caller awaits forever.
+    const onExit = (code: number) => {
+      cleanup();
+      reject(new Error(`SPATIAL_WORKER_EXITED (code ${code})`));
     };
     worker.on("message", onMessage);
     worker.on("error", onError);
+    worker.on("exit", onExit);
     worker.postMessage({ type: "tick", requestId, entities });
   });
 }

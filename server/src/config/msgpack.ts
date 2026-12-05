@@ -57,63 +57,80 @@ export function encodeMsgpack(value: unknown): Uint8Array {
   return Uint8Array.from(out);
 }
 
-function read(buf: Uint8Array, cursor: { i: number }): unknown {
-  const byte = buf[cursor.i++];
+const MAX_DEPTH = 64;
+
+function malformed(reason: string): Error {
+  return new Error(`Malformed MessagePack: ${reason}`);
+}
+
+/** Bounds-checked cursor: every read verifies the bytes exist, so truncated input fails instead of decoding garbage. */
+function take(buf: Uint8Array, cursor: { i: number }, length: number): number {
+  if (cursor.i + length > buf.length) throw malformed(`truncated at byte ${cursor.i}`);
+  const start = cursor.i;
+  cursor.i += length;
+  return start;
+}
+
+function u8(buf: Uint8Array, cursor: { i: number }): number {
+  return buf[take(buf, cursor, 1)];
+}
+
+function u16(buf: Uint8Array, cursor: { i: number }): number {
+  const at = take(buf, cursor, 2);
+  return (buf[at] << 8) | buf[at + 1];
+}
+
+function str(buf: Uint8Array, cursor: { i: number }, length: number): string {
+  const at = take(buf, cursor, length);
+  return textDecoder.decode(buf.subarray(at, at + length));
+}
+
+function map(buf: Uint8Array, cursor: { i: number }, length: number, depth: number): Record<string, unknown> {
+  const object: Record<string, unknown> = {};
+  for (let i = 0; i < length; i += 1) {
+    const key = read(buf, cursor, depth + 1);
+    if (typeof key !== "string") throw malformed("map key is not a string");
+    // Define as an own data property so a "__proto__" key cannot replace the prototype.
+    Object.defineProperty(object, key, { value: read(buf, cursor, depth + 1), enumerable: true, writable: true, configurable: true });
+  }
+  return object;
+}
+
+function read(buf: Uint8Array, cursor: { i: number }, depth = 0): unknown {
+  if (depth > MAX_DEPTH) throw malformed("nesting too deep");
+  const byte = u8(buf, cursor);
   if (byte === 0xc0) return null;
   if (byte === 0xc2) return false;
   if (byte === 0xc3) return true;
   if (byte === 0xcb) {
-    const view = new DataView(buf.buffer, buf.byteOffset + cursor.i, 8);
-    cursor.i += 8;
-    return view.getFloat64(0);
+    const at = take(buf, cursor, 8);
+    return new DataView(buf.buffer, buf.byteOffset + at, 8).getFloat64(0);
   }
-  if (byte >= 0xa0 && byte <= 0xbf) {
-    const length = byte - 0xa0;
-    const slice = buf.subarray(cursor.i, cursor.i + length);
-    cursor.i += length;
-    return textDecoder.decode(slice);
-  }
-  if (byte === 0xd9) {
-    const length = buf[cursor.i++];
-    const slice = buf.subarray(cursor.i, cursor.i + length);
-    cursor.i += length;
-    return textDecoder.decode(slice);
-  }
-  if (byte === 0xda) {
-    const length = (buf[cursor.i++] << 8) + buf[cursor.i++];
-    const slice = buf.subarray(cursor.i, cursor.i + length);
-    cursor.i += length;
-    return textDecoder.decode(slice);
-  }
+  if (byte >= 0xa0 && byte <= 0xbf) return str(buf, cursor, byte - 0xa0);
+  if (byte === 0xd9) return str(buf, cursor, u8(buf, cursor));
+  if (byte === 0xda) return str(buf, cursor, u16(buf, cursor));
   if (byte >= 0x90 && byte <= 0x9f) {
     const length = byte - 0x90;
-    return Array.from({ length }, () => read(buf, cursor));
+    return Array.from({ length }, () => read(buf, cursor, depth + 1));
   }
   if (byte === 0xdc) {
-    const length = (buf[cursor.i++] << 8) + buf[cursor.i++];
-    return Array.from({ length }, () => read(buf, cursor));
+    const length = u16(buf, cursor);
+    // Each element needs at least one byte; reject impossible lengths before allocating.
+    if (length > buf.length - cursor.i) throw malformed("array length exceeds input");
+    return Array.from({ length }, () => read(buf, cursor, depth + 1));
   }
-  if (byte >= 0x80 && byte <= 0x8f) {
-    const length = byte - 0x80;
-    const object: Record<string, unknown> = {};
-    for (let i = 0; i < length; i += 1) {
-      const key = String(read(buf, cursor));
-      object[key] = read(buf, cursor);
-    }
-    return object;
-  }
+  if (byte >= 0x80 && byte <= 0x8f) return map(buf, cursor, byte - 0x80, depth);
   if (byte === 0xde) {
-    const length = (buf[cursor.i++] << 8) + buf[cursor.i++];
-    const object: Record<string, unknown> = {};
-    for (let i = 0; i < length; i += 1) {
-      const key = String(read(buf, cursor));
-      object[key] = read(buf, cursor);
-    }
-    return object;
+    const length = u16(buf, cursor);
+    if (length * 2 > buf.length - cursor.i) throw malformed("map length exceeds input");
+    return map(buf, cursor, length, depth);
   }
   throw new Error(`Unsupported MessagePack byte 0x${byte.toString(16)}`);
 }
 
 export function decodeMsgpack(buffer: Uint8Array): unknown {
-  return read(buffer, { i: 0 });
+  const cursor = { i: 0 };
+  const value = read(buffer, cursor);
+  if (cursor.i !== buffer.length) throw malformed(`${buffer.length - cursor.i} trailing bytes`);
+  return value;
 }

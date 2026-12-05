@@ -25,4 +25,9 @@ describe("spatial worker thread", () => {
     });
     expect(delayMs).toBeLessThan(5);
   });
+
+  it("rejects a pending tick when the worker exits without replying", async () => {
+    const silent = new Worker("process.exit(0)", { eval: true });
+    await expect(tickSpatial(silent, [{ id: "a", x: 0, y: 0 }], 99)).rejects.toThrow("SPATIAL_WORKER_EXITED");
+  });
 });

@@ -75,13 +75,10 @@ def inspect_apk(apk: Path) -> dict:
                     "APK is missing a Godot project pack: expected assets/project.binary "
                     "and/or assets/*.pck / assets/*.sparsepck"
                 )
-            if not packs and PROJECT_BINARY not in names:
-                pass  # already reported
-            elif not packs and PROJECT_BINARY in names:
-                # project.binary alone is the exported config; sparse/classic pck should also exist
-                # for a complete Godot 4.7 Android export, but allow config-only if ECFG is present.
-                pass
+            # project.binary alone (config-only export with a valid ECFG header) is accepted.
             for name in packs:
+                if name == PROJECT_BINARY:
+                    continue  # already inspected above (size, compression and ECFG header)
                 info = zf.getinfo(name)
                 entries[name] = {
                     "compress_type": info.compress_type,
@@ -126,7 +123,16 @@ def rewrite_stored(src: Path, dst: Path) -> list[str]:
     return forced
 
 
+class BuildToolNotFound(RuntimeError):
+    """A required Android SDK build tool (zipalign/apksigner) could not be located."""
+
+
 def default_debug_keystore() -> tuple[Path, str, str] | None:
+    # The Android SDK generates the debug keystore with these fixed, publicly documented
+    # credentials (https://developer.android.com/studio/publish/app-signing#debug-mode).
+    # They only ever sign debug builds; release signing always uses --keystore with a
+    # --storepass-file supplied outside the repository. (Tracked as code-scanning alert
+    # 16216 on main; reviewed as a false positive, not suppressed.)
     password = "android"
     alias = "androiddebugkey"
     candidates = [
@@ -152,7 +158,7 @@ def find_build_tool(name: str, build_tools: str | None) -> str:
     which = shutil.which(name)
     if which:
         return which
-    raise SystemExit(f"{name} not found (set --build-tools or ANDROID_HOME)")
+    raise BuildToolNotFound(f"{name} not found (set --build-tools or ANDROID_HOME)")
 
 
 def resign(apk: Path, keystore: Path, alias: str, password: str, build_tools: str | None) -> None:
@@ -236,7 +242,11 @@ def cmd_store(args: argparse.Namespace) -> int:
             if not keystore or not password or not alias:
                 print("ERROR: resign requires --keystore/--debug-keystore and a password", file=sys.stderr)
                 return 1
-            resign(rewritten, keystore, alias, password, args.build_tools)
+            try:
+                resign(rewritten, keystore, alias, password, args.build_tools)
+            except BuildToolNotFound as exc:
+                print(f"ERROR: {exc}", file=sys.stderr)
+                return 1
         if out.exists() and out.samefile(src):
             # replace in place
             tmp_out = out.with_suffix(out.suffix + ".new")

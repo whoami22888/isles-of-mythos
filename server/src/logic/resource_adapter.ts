@@ -9,9 +9,14 @@ export interface InventoryRatios {
 }
 
 export function resourceRatios(counts: InventoryRatios): { wood: number; steel: number; total: number } {
-  const total = Math.max(0, counts.wood) + Math.max(0, counts.steel) + Math.max(0, counts.other ?? 0);
+  // Clamp each count once and derive both the total and the ratios from the clamped
+  // values, so a negative count cannot yield a negative ratio (or ratios that do not
+  // correspond to the total).
+  const wood = Math.max(0, counts.wood);
+  const steel = Math.max(0, counts.steel);
+  const total = wood + steel + Math.max(0, counts.other ?? 0);
   if (total <= 0) return { wood: 0, steel: 0, total: 0 };
-  return { wood: counts.wood / total, steel: counts.steel / total, total };
+  return { wood: wood / total, steel: steel / total, total };
 }
 
 export function woodSpawnBonus(counts: InventoryRatios): number {

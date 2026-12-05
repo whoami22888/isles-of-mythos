@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
-import { eventKey, normalizeEvent, shouldProcess, repairPermission, mergeEligibility } from "./review-controller.mjs";
+import { eventKey, normalizeEvent, shouldProcess, repairPermission, mergeEligibility, RELEVANT_RUN_CONCLUSIONS } from "./review-controller.mjs";
 
 const sha = "a".repeat(40);
 const base = { eventName: "pull_request_review", action: "submitted", delivery: "d1", repository: { full_name: "whoami22888/isles-of-mythos" }, pull_request: { number: 7, head: { sha } }, review: { id: 9 } };
@@ -67,4 +67,18 @@ test("credentialed repair is absent until an isolated broker exists", () => {
   assert.doesNotMatch(controller, /actions: write/);
   assert.doesNotMatch(controller, /OPENAI_API_KEY|CODEX_REPAIR_TOKEN|codex exec|--full-auto/);
   assert.equal(existsSync(".github/workflows/automated-repair-dispatch.yml"), false);
+});
+
+test("#242 job-level guard skips only workflow_run events normalizeEvent() would ignore", () => {
+  const controller = readFileSync(".github/workflows/automated-review-repair.yml", "utf8");
+  const match = controller.match(/contains\(fromJSON\('(\[[^']*\])'\), github\.event\.workflow_run\.conclusion\)/);
+  assert.ok(match, "guard must list conclusions inline");
+  assert.deepEqual(JSON.parse(match[1]).sort(), [...RELEVANT_RUN_CONCLUSIONS].sort());
+  assert.match(controller, /github\.event_name != 'workflow_run' \|\| \(github\.event\.workflow_run\.event == 'pull_request' &&/);
+  const run = (conclusion, event = "pull_request") => ({ eventName: "workflow_run", action: "completed", workflow_run: { id: 1, event, conclusion, name: "CI", head_sha: sha, pull_requests: [{ number: 7 }] } });
+  for (const conclusion of ["success", "skipped", "neutral", "stale"]) assert.equal(normalizeEvent(run(conclusion)).relevant, false, conclusion);
+  for (const conclusion of RELEVANT_RUN_CONCLUSIONS) {
+    assert.equal(normalizeEvent(run(conclusion)).relevant, true, conclusion);
+    assert.equal(normalizeEvent(run(conclusion, "push")).relevant, false, `${conclusion} on push`);
+  }
 });

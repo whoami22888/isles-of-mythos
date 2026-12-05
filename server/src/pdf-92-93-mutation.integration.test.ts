@@ -50,7 +50,7 @@ describe("PDF §92/§93 base storage durability",()=>{
       expect(second.transactionId).not.toBe(first.transactionId);
       expect(second.storage.wood).toBe(515);
     }finally{
-      if(app.server.listening)await app.close();
+      await app.close();
       await db.end();
     }
   });
@@ -99,7 +99,7 @@ describe("PDF §92/§93 request ID persistence bounds",()=>{
       const baseStorageAfter=await db.query<{resource_key:string;quantity:string}>("SELECT resource_key,quantity FROM base_storage WHERE base_id=$1 ORDER BY resource_key",[base.id]);
       expect(baseStorageAfter.rows).toEqual(baseStorageBefore.rows);
     }finally{
-      if(app.server.listening)await app.close();
+      await app.close();
       await db.end();
     }
   });
