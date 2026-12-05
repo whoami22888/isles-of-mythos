@@ -8,6 +8,8 @@
 **Content branch HEAD before this document:** `e7be352e9888afbd921749a7019bbe493ead59a6`  
 **Scenario JSON blob (current after editorial correction):** `90328517bb16a9d96aba7bec9aaf7b0fa3f2917c`
 
+> **Update 2026-12-06:** the four runtime contract decisions this map lists as open are now resolved. See [B014_CONTRACT_DECISIONS.md](B014_CONTRACT_DECISIONS.md). The library moved to `server/src/scenarios/b014-scenario-library.json` with canonical ResourceIds, so the item keys quoted below are the authored originals.
+
 ## Result
 
 **Latest content-contract correction — 2026-12-01:** Starting from branch HEAD `296c9cd328b799ca810471bbd989d7094eeb956b`, all non-null `effects.unlock` placeholders and all unregistered local `effects.spawn` labels were cleared to `null` in the updated scenario JSON blob `013a7b77c189bcbe474602d5f09c5e43c7edc624`. This follows the B-014 Notion requirement to omit unlocks until an authoritative research-skill ID exists and to use only current `WorldEventType` values. No lossy item aliases or invented spawn mappings were applied. The branch remains content-only and unintegrated.

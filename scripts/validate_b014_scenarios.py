@@ -6,16 +6,23 @@ Two layers, reported separately:
 * schema  - the B-014 lead-order schema (Notion Agent Orchestrator, 2026-11-21):
             unique ids, allowed categories/zones/trigger types, 2-4 choices,
             2-3 outcomes per choice, outcome chances summing to 1, intro lines
-            (max 3, 60 chars). Schema errors always fail.
+            (max 3, 60 chars), approved weather/phase enums (owner decision
+            B-014 #2, 2026-12-06). Schema errors always fail.
 * runtime - references that need an authoritative runtime contract before the
             library can be integrated. Nothing is aliased or invented here:
               - effects.items keys must be ResourceId values parsed from
                 server/src/resource.ts (RESOURCE_CATALOGUE)
-              - trigger.weather must be null (no runtime weather enum exists yet)
               - effects.next_event must be null or an existing scenario id
-              - negative item deltas are flagged (no consume/debit semantics yet)
               - spawn/unlock must be null (no local spawn or unlock registry yet)
             Runtime gaps are listed; they fail only with --strict.
+
+Owner decisions applied 2026-12-06 (docs/content/B014_CONTRACT_DECISIONS.md):
+  1 items      canonical ResourceId only; no separate item catalogue, no aliases
+  2 weather    enum WEATHER_STATES, day phase enum DAY_PHASES (night is a phase)
+  3 next_event unresolved follow-ups nulled until authored
+  4 debits     negative item deltas are allowed: a choice is unavailable unless
+               the player holds the largest debit of every item it can debit
+               (fail, never clamp); server/src/scenarios/scenarios.ts enforces it
 
 Usage: validate_b014_scenarios.py [library.json] [--strict] [--json]
 """
@@ -28,7 +35,7 @@ import sys
 from collections import Counter
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-DEFAULT_LIBRARY = ROOT / "docs" / "content" / "b014-scenario-library.json"
+DEFAULT_LIBRARY = ROOT / "server" / "src" / "scenarios" / "b014-scenario-library.json"
 RESOURCE_SOURCE = ROOT / "server" / "src" / "resource.ts"
 
 CATEGORIES = {"pirate", "castaway", "wildlife", "weather", "sea", "discovery", "mythos", "faction", "mystery"}
@@ -36,6 +43,8 @@ ZONES = {"beach", "jungle", "cliff", "reef", "cave", "outpost", "sea", "isle"}
 TRIGGER_TYPES = {"random", "time", "location", "action"}
 EFFECT_KEYS = {"items", "hp", "morale", "rep", "spawn", "pet_xp", "unlock", "next_event"}
 REP_KEYS = {"utc", "tideborn", "free"}
+WEATHER_STATES = {"clear", "calm", "rain", "wind", "storm"}
+DAY_PHASES = {"day", "night"}
 MAX_INTRO_LINES = 3
 MAX_INTRO_CHARS = 60
 
@@ -86,8 +95,12 @@ def validate(library, resource_ids):
         chance = trigger.get("chance")
         if not _is_number(chance) or not 0 < chance <= 1:
             schema.append(f"{sid}: trigger.chance {chance!r} must be in (0, 1]")
-        if trigger.get("weather") is not None:
-            runtime.append(f"{sid}: trigger.weather {trigger['weather']!r} has no runtime weather enum/consumer")
+        if trigger.get("weather") is not None and trigger.get("weather") not in WEATHER_STATES:
+            schema.append(f"{sid}: trigger.weather {trigger['weather']!r} not in {sorted(WEATHER_STATES)}")
+        if trigger.get("phase") is not None and trigger.get("phase") not in DAY_PHASES:
+            schema.append(f"{sid}: trigger.phase {trigger['phase']!r} not in {sorted(DAY_PHASES)}")
+        if trigger.get("needs_item") is not None and trigger.get("needs_item") not in resource_ids:
+            runtime.append(f"{sid}: trigger.needs_item {trigger['needs_item']!r} is not a ResourceId")
         lines = scenario.get("intro_lines")
         if not isinstance(lines, list) or not 1 <= len(lines) <= MAX_INTRO_LINES:
             schema.append(f"{sid}: intro_lines must have 1-{MAX_INTRO_LINES} lines")
@@ -129,8 +142,6 @@ def validate(library, resource_ids):
                         schema.append(f"{owhere}: item {key!r} delta {delta!r} must be a non-zero integer")
                     if key not in resource_ids:
                         runtime.append(f"{owhere}: item {key!r} is not a ResourceId")
-                    if isinstance(delta, int) and delta < 0:
-                        runtime.append(f"{owhere}: negative item delta {key!r}={delta} has no defined debit semantics")
                 nxt = effects.get("next_event")
                 if nxt is not None and nxt not in known_ids:
                     runtime.append(f"{owhere}: next_event {nxt!r} does not resolve to a scenario id")
