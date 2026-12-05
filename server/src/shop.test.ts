@@ -149,6 +149,33 @@ describe("shop catalogue", () => {
     } finally { await app.close(); await db.end(); }
   });
 
+  it("lets only one of two concurrent exact-balance purchases succeed and never overdraws gold", async () => {
+    // Moved from the retired /api/v1/economy/buy-item suite (#309): /shop/purchase is the only purchase path.
+    const { db, app, userId, token } = await createShopPlayer();
+    try {
+      await db.query("UPDATE player_profiles SET gold=$2, inventory=$3::jsonb WHERE user_id=$1", [userId, "20", JSON.stringify({})]);
+      const buy = (requestId: string) => app.inject({ method: "POST", url: "/shop/purchase", headers: { authorization: `Bearer ${token}` }, payload: { requestId, itemId: "resource.wood", quantity: 2 } });
+      const responses = await Promise.all([buy("race-a"), buy("race-b")]);
+      const codes = responses.map((response) => response.statusCode).sort();
+      expect(codes).toEqual([200, 409]);
+      const rejected = responses.find((response) => response.statusCode === 409)!;
+      expect(JSON.parse(rejected.body)).toEqual({ error: "INSUFFICIENT_GOLD" });
+      const row = await db.query<{ gold: string; inventory: Record<string, number> }>("SELECT gold, inventory FROM player_profiles WHERE user_id=$1", [userId]);
+      expect(row.rows[0]).toEqual({ gold: "0", inventory: { "resource.wood": 2 } });
+    } finally { await app.close(); await db.end(); }
+  });
+
+  it("no longer serves the retired non-idempotent buy-item route (#309)", async () => {
+    const { db, app, userId, token } = await createShopPlayer();
+    try {
+      await db.query("UPDATE player_profiles SET gold=$2, inventory=$3::jsonb WHERE user_id=$1", [userId, "100", JSON.stringify({})]);
+      const response = await app.inject({ method: "POST", url: "/api/v1/economy/buy-item", headers: { authorization: `Bearer ${token}` }, payload: { itemId: "resource.wood", quantity: 1 } });
+      expect(response.statusCode).toBe(404);
+      const row = await db.query<{ gold: string; inventory: Record<string, number> }>("SELECT gold, inventory FROM player_profiles WHERE user_id=$1", [userId]);
+      expect(row.rows[0]).toEqual({ gold: "100", inventory: {} });
+    } finally { await app.close(); await db.end(); }
+  });
+
   it("rejects insufficient gold without changing inventory or currency", async () => {
     const { db, app, userId, token } = await createShopPlayer();
     try {
