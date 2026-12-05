@@ -103,8 +103,8 @@ export function validateReport(report) {
 
   const metrics = report.serverMetrics;
   need(Number.isInteger(metrics?.postgresServerVersion) &&
-    metrics.postgresServerVersion >= 180000 && metrics.postgresServerVersion < 190000,
-    "PostgreSQL 18 server version evidence missing or incompatible");
+    metrics.postgresServerVersion >= 190000 && metrics.postgresServerVersion < 200000,
+    "PostgreSQL 19 server version evidence missing or incompatible");
   need(Number.isFinite(metrics?.tickCount) && Number.isInteger(metrics.tickCount) && metrics.tickCount > 0 &&
     Number.isFinite(metrics.averageTickMs) && metrics.averageTickMs >= 0, "Missing server tick evidence");
   need(Number.isFinite(metrics?.tickMeasurementWindowSeconds) && metrics.tickMeasurementWindowSeconds > 0,
@@ -159,7 +159,7 @@ if (process.argv[2] === "--self-test") {
       { name: "thousands_of_player_bases", basesPersisted: 5000, lookups: 50, p95Ms: 1, p99Ms: 1, persisted: true },
     ],
     serverMetrics: {
-      postgresServerVersion: 180006, tickCount: 200, tickMeasurementWindowSeconds: 10, tickRateHz: 20, averageTickMs: 1, tickP95Ms: 20, tickP99Ms: 40,
+      postgresServerVersion: 190001, tickCount: 200, tickMeasurementWindowSeconds: 10, tickRateHz: 20, averageTickMs: 1, tickP95Ms: 20, tickP99Ms: 40,
       residentMemoryBytes: 1, heapUsedBytes: 1, cpuUserSeconds: 1, cpuSystemSeconds: 1,
       httpRequestsTotal: 1, httpErrorsTotal: 0, networkBytesSent: 1, networkBytesReceived: 1,
     },

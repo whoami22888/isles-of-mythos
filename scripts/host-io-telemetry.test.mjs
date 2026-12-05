@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const POSTGRES_IMAGE_DIGEST = "sha256:fb42fe07f31379928ffb2fcb9acb903eb40e7e821b562f16809a45bc86097289";
+const POSTGRES_IMAGE_DIGEST = "sha256:738852799136b43e3437575b8a972112d1f47a8c50fb5cd4b87c6900ece8e256";
 const POSTGRES_IMAGE = `cgr.dev/chainguard/postgres@${POSTGRES_IMAGE_DIGEST}`;
 const POSTGRES_CONTAINER_ID = "a".repeat(64);
 const OTHER_CONTAINER_ID = "b".repeat(64);

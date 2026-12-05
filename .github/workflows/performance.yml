@@ -31,7 +31,7 @@ jobs:
       LOADTEST_HTTP_REQUESTS: 100
     services:
       postgres:
-        image: cgr.dev/chainguard/postgres@sha256:fb42fe07f31379928ffb2fcb9acb903eb40e7e821b562f16809a45bc86097289
+        image: cgr.dev/chainguard/postgres@sha256:738852799136b43e3437575b8a972112d1f47a8c50fb5cd4b87c6900ece8e256
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -75,16 +75,16 @@ jobs:
           cosign version
       - name: Verify pinned PostgreSQL image and signed attestations
         env:
-          POSTGRES_IMAGE: cgr.dev/chainguard/postgres@sha256:fb42fe07f31379928ffb2fcb9acb903eb40e7e821b562f16809a45bc86097289
+          POSTGRES_IMAGE: cgr.dev/chainguard/postgres@sha256:738852799136b43e3437575b8a972112d1f47a8c50fb5cd4b87c6900ece8e256
         run: |
           set -euo pipefail
           docker buildx imagetools inspect "$POSTGRES_IMAGE" | tee postgres-image-inspect.txt
-          grep -F "sha256:fb42fe07f31379928ffb2fcb9acb903eb40e7e821b562f16809a45bc86097289" postgres-image-inspect.txt
+          grep -F "sha256:738852799136b43e3437575b8a972112d1f47a8c50fb5cd4b87c6900ece8e256" postgres-image-inspect.txt
           docker buildx imagetools inspect --raw "$POSTGRES_IMAGE" > postgres-manifest-index.json
           node --input-type=module <<'NODE'
           import { readFileSync } from "node:fs";
           const index = JSON.parse(readFileSync("postgres-manifest-index.json", "utf8"));
-          const expected = { amd64: "sha256:cdaa888288d460b9eeaeb5dcb9c716d7b660f69e1b9315085196364033b5d279", arm64: "sha256:3eb009326fb2e312805d85118be38da2f521068b5c42dab85fcada9f545904eb" };
+          const expected = { amd64: "sha256:7759d94313dc150f7e446982c32e969a2db3750d7e9375d569ff6986d6a96332", arm64: "sha256:3e77a8d7524f587a866f37961c9ee6d6c50b1e6d38162f5da6b75e34334004c7" };
           for (const arch of Object.keys(expected)) {
             const manifest = index.manifests?.find(item => item.platform?.os === "linux" && item.platform?.architecture === arch);
             if (!manifest || manifest.digest !== expected[arch]) throw new Error("Pinned PostgreSQL index does not contain the expected linux/" + arch + " manifest digest");
@@ -94,8 +94,8 @@ jobs:
           docker pull "$POSTGRES_IMAGE"
           COSIGN_IDENTITY="https://github.com/chainguard-images/images/.github/workflows/release.yaml@refs/heads/main"
           COSIGN_ISSUER="https://token.actions.githubusercontent.com"
-          POSTGRES_AMD64_IMAGE="cgr.dev/chainguard/postgres@sha256:cdaa888288d460b9eeaeb5dcb9c716d7b660f69e1b9315085196364033b5d279"
-          POSTGRES_ARM64_IMAGE="cgr.dev/chainguard/postgres@sha256:3eb009326fb2e312805d85118be38da2f521068b5c42dab85fcada9f545904eb"
+          POSTGRES_AMD64_IMAGE="cgr.dev/chainguard/postgres@sha256:7759d94313dc150f7e446982c32e969a2db3750d7e9375d569ff6986d6a96332"
+          POSTGRES_ARM64_IMAGE="cgr.dev/chainguard/postgres@sha256:3e77a8d7524f587a866f37961c9ee6d6c50b1e6d38162f5da6b75e34334004c7"
           cosign verify --certificate-identity="$COSIGN_IDENTITY" --certificate-oidc-issuer="$COSIGN_ISSUER" "$POSTGRES_AMD64_IMAGE" | tee postgres-signature-amd64.json
           cosign verify-attestation --type https://slsa.dev/provenance/v1 --certificate-identity="$COSIGN_IDENTITY" --certificate-oidc-issuer="$COSIGN_ISSUER" "$POSTGRES_AMD64_IMAGE" | tee postgres-provenance-amd64.json
           cosign verify-attestation --type https://spdx.dev/Document --certificate-identity="$COSIGN_IDENTITY" --certificate-oidc-issuer="$COSIGN_ISSUER" "$POSTGRES_AMD64_IMAGE" | tee postgres-sbom-amd64.json
@@ -104,19 +104,19 @@ jobs:
           cosign verify-attestation --type https://spdx.dev/Document --certificate-identity="$COSIGN_IDENTITY" --certificate-oidc-issuer="$COSIGN_ISSUER" "$POSTGRES_ARM64_IMAGE" | tee postgres-sbom-arm64.json
       - name: Generate CycloneDX SBOM for pinned PostgreSQL image
         env:
-          POSTGRES_IMAGE: cgr.dev/chainguard/postgres@sha256:fb42fe07f31379928ffb2fcb9acb903eb40e7e821b562f16809a45bc86097289
+          POSTGRES_IMAGE: cgr.dev/chainguard/postgres@sha256:738852799136b43e3437575b8a972112d1f47a8c50fb5cd4b87c6900ece8e256
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/trivy-cache"
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/work" -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" -w /work docker.io/aquasec/trivy@sha256:a22415a38938a56c379387a8163fcb0ce38b10ace73e593475d3658d578b2436 image --scanners vuln --format cyclonedx --output postgres.sbom.cdx.json "$POSTGRES_IMAGE"
-      # Only CVE-2026-107494 and CVE-2026-124709 (OpenSSL QUIC DoS; PostgreSQL does not use QUIC)
-      # are ignored, via .trivyignore.yaml, until 2027-02-02. Reason and PG19 upgrade plan: issue #349.
+      # No CVE is suppressed. The PG19 image carries the fixed OpenSSL (issue #349), so the
+      # time-boxed .trivyignore.yaml exception for the PG18 image is gone.
       - name: Fail on high or critical PostgreSQL vulnerabilities
         env:
-          POSTGRES_IMAGE: cgr.dev/chainguard/postgres@sha256:fb42fe07f31379928ffb2fcb9acb903eb40e7e821b562f16809a45bc86097289
+          POSTGRES_IMAGE: cgr.dev/chainguard/postgres@sha256:738852799136b43e3437575b8a972112d1f47a8c50fb5cd4b87c6900ece8e256
         run: |
           set -euo pipefail
-          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/work" -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" -w /work docker.io/aquasec/trivy@sha256:a22415a38938a56c379387a8163fcb0ce38b10ace73e593475d3658d578b2436 image --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL --ignorefile /work/.trivyignore.yaml --format table --output postgres-vulnerability-report.txt --exit-code 1 "$POSTGRES_IMAGE"
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/work" -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" -w /work docker.io/aquasec/trivy@sha256:a22415a38938a56c379387a8163fcb0ce38b10ace73e593475d3658d578b2436 image --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL --format table --output postgres-vulnerability-report.txt --exit-code 1 "$POSTGRES_IMAGE"
       - name: Print PostgreSQL vulnerability report
         if: always()
         run: cat postgres-vulnerability-report.txt || true
@@ -126,7 +126,7 @@ jobs:
         run: npm rebuild argon2 esbuild
       - name: Migrate database
         run: npm run migrate:up
-      - name: Assert PostgreSQL 18 server version
+      - name: Assert PostgreSQL 19 server version
         env:
           DATABASE_URL: ${{ env.DATABASE_URL }}
         run: |
@@ -134,7 +134,7 @@ jobs:
           version_num="$(PGPASSWORD=postgres psql "$DATABASE_URL" -Atc 'SHOW server_version_num')"
           version_text="$(PGPASSWORD=postgres psql "$DATABASE_URL" -Atc 'SHOW server_version')"
           printf 'server_version=%s\nserver_version_num=%s\n' "$version_text" "$version_num" | tee postgres-server-version.txt
-          if (( version_num < 180000 || version_num >= 190000 )); then echo "Expected PostgreSQL 18.x, got $version_text ($version_num)" >&2; exit 1; fi
+          if (( version_num < 190000 || version_num >= 200000 )); then echo "Expected PostgreSQL 19.x, got $version_text ($version_num)" >&2; exit 1; fi
           echo "POSTGRES_SERVER_VERSION_NUM=$version_num" >> "$GITHUB_ENV"
       - name: Seed 5,000 player identities
         run: PGPASSWORD=postgres psql "$DATABASE_URL" -c "INSERT INTO users (username, email, password_hash) SELECT 'loadtest_' || g, 'loadtest_' || g || '@example.invalid', 'loadtest-password-hash' FROM generate_series(0, 4999) AS g ON CONFLICT DO NOTHING;"

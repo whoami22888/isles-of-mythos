@@ -100,7 +100,7 @@ export function resolveCgroupDirectory(mount, cgroupPath) {
   return candidate === base || candidate.startsWith(base + "/") ? candidate : null;
 }
 
-const DEFAULT_POSTGRES_IMAGE_DIGEST = "sha256:fb42fe07f31379928ffb2fcb9acb903eb40e7e821b562f16809a45bc86097289";
+const DEFAULT_POSTGRES_IMAGE_DIGEST = "sha256:738852799136b43e3437575b8a972112d1f47a8c50fb5cd4b87c6900ece8e256";
 
 function isExpectedPostgresImage(image, expectedDigest = DEFAULT_POSTGRES_IMAGE_DIGEST) {
   if (typeof image !== "string" || !/^sha256:[0-9a-f]{64}$/i.test(expectedDigest)) return false;
