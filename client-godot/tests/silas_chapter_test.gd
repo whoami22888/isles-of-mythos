@@ -50,6 +50,12 @@ func _initialize() -> void:
 	if silas.interaction_label() != "GIVE":
 		failures.append("GIVE offered with supplies (got %s)" % silas.interaction_label())
 	silas.interact()
+	if not silas.can_interact() or silas.interaction_label() != "NEXT":
+		failures.append("delivery beats can be advanced with NEXT")
+	silas.interact()
+	silas.interact()
+	if silas.can_interact():
+		failures.append("no interaction after the delivery beats")
 	await create_timer(1.0).timeout
 	if silas.stage != SilasCamp.Stage.DELIVERED or hud.count("wood") != 0 or hud.count("fibre") != 0:
 		failures.append("delivery spends 8 wood + 4 fibre")

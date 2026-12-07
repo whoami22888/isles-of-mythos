@@ -122,7 +122,11 @@ func _process(delta: float) -> void:
 
 ## Action-button override (HarvestController duck-typed interactable).
 func can_interact() -> bool:
-	if stage < Stage.FOUND or stage == Stage.DELIVERED or live:
+	if live or stage < Stage.FOUND:
+		return false
+	# Delivery beats still play after the stage flips to DELIVERED; keep
+	# NEXT routed to Silas until they finish.
+	if stage == Stage.DELIVERED and _beat_index < 0:
 		return false
 	var d := player.global_position.distance_to(silas.global_position)
 	return d < TALK_RANGE
@@ -203,7 +207,9 @@ func _spawn_privateer() -> void:
 	privateer.rotation.y = PI * 0.5
 	for child in privateer.find_children("*", "MeshInstance3D", true, false):
 		var mi := child as MeshInstance3D
-		for i in mi.get_surface_override_material_count():
+		if mi.mesh == null:
+			continue
+		for i in mi.mesh.get_surface_count():
 			var m := mi.get_active_material(i)
 			if m == null:
 				continue

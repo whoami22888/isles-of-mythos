@@ -213,6 +213,7 @@ func light_fire(root: Node3D) -> void:
 	fire_light.light_energy = 2.2
 	fire_light.position = Vector3(0, 0.5, 0)
 	root.add_child(fire_light)
+	_fire_lights = _fire_lights.filter(func(l: OmniLight3D) -> bool: return is_instance_valid(l))
 	_fire_lights.append(fire_light)
 	var crackle := AudioStreamPlayer3D.new()
 	crackle.stream = load("res://assets/rebuild/audio/campfire_crackle.ogg")

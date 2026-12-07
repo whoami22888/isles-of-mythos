@@ -497,7 +497,7 @@ func capture_pose(pose: String) -> void:
 			camp.place("lean_to", spot, PI * 0.1, false)
 			camp.place("campfire", _height_local(Vector3(-0.4, 0, 2.6)), 0.0, false)
 			_place_facing(Vector3(0.6, 0, 1.4), spot + Vector3(0, 0.8, 0), -0.1, false)
-		"smoke_view", "silas_meet", "silas_fp", "privateer":
+		"smoke_view", "silas_meet", "silas_fp", "privateer", "raft_build":
 			_wreck_hint_done = true
 			companion.state = TidePuck.State.FOLLOW
 			for plank in companion._planks:
@@ -526,6 +526,14 @@ func capture_pose(pose: String) -> void:
 					silas_camp.set_process(false)
 					silas_camp._play("Wave")
 					hud.subtitle(SilasCamp.TALK_BEATS[1], 6.0)
+				"raft_build":
+					silas_camp._set_stage(SilasCamp.Stage.TALKED)
+					silas_camp.set_process(false)
+					var raft_at := silas_camp.raft.global_position
+					_place_facing(SILAS_LOCAL + Vector3(5.6, 0, -0.6), raft_at, -0.4, true)
+					hud.set_count("wood", 8)
+					hud.set_count("fibre", 4)
+					silas_camp.interact()
 				"privateer":
 					silas_camp._set_stage(SilasCamp.Stage.DELIVERED)
 					silas_camp._finish_raft()
