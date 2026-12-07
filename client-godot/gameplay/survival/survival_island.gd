@@ -121,7 +121,9 @@ func _ready() -> void:
 	camp.name = "CampBuilder"
 	camp.player = player
 	camp.hud = hud
-	camp.island = self
+	# Structures ride the bay so their bay-local saved spots stay right when the
+	# bay is relocated to a new chunk (live mode).
+	camp.island = bay
 	camp.height_at = func(x: float, z: float) -> float: return bay.terrain_height_at(x, z)
 	add_child(camp)
 	hud.build_pressed.connect(func() -> void: camp.try_build())

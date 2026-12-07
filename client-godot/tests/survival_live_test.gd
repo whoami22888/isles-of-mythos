@@ -128,6 +128,26 @@ func _initialize() -> void:
 	await _idle(scene)
 	if events["progress"] < 1 or events["delivered"] != 1 or events["failed"] != 0:
 		failures.append("duplicate responses reconcile instead of failing (%s)" % [events])
+	# A victory timed short by the server (late reef) is retried, not dropped.
+	var victory := {"posts": 0}
+	fresh.battle_retry_seconds = 0.05
+	fresh.request_sender = func(_m: int, path: String, _b: Variant, done: Callable) -> void:
+		if path == "/survival/chapter/step":
+			victory["posts"] += 1
+			if victory["posts"] == 1:
+				done.call(409, {"error": "BATTLE_TOO_SHORT"})
+			else:
+				done.call(200, {"passXp": 0})
+	fresh.complete_step("privateer")
+	await create_timer(0.4).timeout
+	if victory["posts"] != 2 or not fresh.steps.has("privateer"):
+		failures.append("BATTLE_TOO_SHORT retried (%d posts)" % victory["posts"])
+	# Built structures ride the bay, so bay-local saved spots stay valid after a chunk relocation.
+	var fire: Node3D = scene.camp.placed["campfire"]
+	var before: Vector3 = scene.bay.to_local(fire.global_position)
+	scene.bay.relocate(scene.bay.global_position + Vector3(64.0, 0.0, 0.0))
+	if not before.is_equal_approx(scene.bay.to_local(fire.global_position)):
+		failures.append("camp structures follow the bay on relocation")
 	_finish(failures)
 
 func _idle(scene: Node) -> void:

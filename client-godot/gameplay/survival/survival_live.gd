@@ -58,7 +58,18 @@ func complete_step(step_id: String, crystal_choice := "") -> void:
 	# The server needs the choice before the crystal milestone.
 	if step_id == "crystal" and not crystal_choice.is_empty():
 		_enqueue(HTTPClient.METHOD_POST, "/story/choice", {"choiceId": "wreck_crystal", "value": crystal_choice}, func(_c: int, _b: Variant) -> void: pass)
+	_send_step(step_id, 0)
+
+## Seconds between retries of a victory the server timed as too short (its
+## battle clock starts when it receives `reef`, which transport retries delay).
+var battle_retry_seconds := 5.0
+
+func _send_step(step_id: String, attempt: int) -> void:
 	_enqueue(HTTPClient.METHOD_POST, "/survival/chapter/step", {"stepId": step_id}, func(code: int, body: Variant) -> void:
+		var error := str(body.get("error", code)) if body is Dictionary else str(code)
+		if code == 409 and error == "BATTLE_TOO_SHORT" and attempt < 6 and is_inside_tree():
+			get_tree().create_timer(battle_retry_seconds).timeout.connect(func() -> void: _send_step(step_id, attempt + 1))
+			return
 		if code != 200:
 			steps.erase(step_id)
 			failed.emit(str(body.get("error", code)) if body is Dictionary else str(code))
