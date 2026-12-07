@@ -49,6 +49,10 @@ import { WorldEventCoordinator } from "./world-events.js";
 import { EndgameStore } from "./endgame.js";
 import { TerritorySeasonStore } from "./territory-seasons.js";
 import { registerFrontendRoutes } from "./frontend.js";
+import { AdminStore } from "./admin/admin-store.js";
+import { registerAdminRoutes } from "./admin/admin-routes.js";
+import { gameSettings } from "./admin/game-settings.js";
+import { recordHttpResponse } from "./admin/stats.js";
 import { resolve } from "node:path";
 import { AntiCheatService } from "./anti-cheat.js";
 import { PostgresAntiCheatEvidenceSink } from "./anti-cheat-evidence-store.js";
@@ -146,6 +150,10 @@ export interface BuildAppOptions {
   sessionBuffer?: RedisWriteBackBuffer;
   /** When set (and no `sessionBuffer` is injected), ephemeral request locks and session write-back use Redis. */
   sessionBufferRedisUrl?: string;
+  /** Admin env allowlist override (tests). Defaults to config.adminUserIds (ADMIN_USER_IDS). */
+  adminUserIds?: ReadonlySet<string>;
+  /** One-time admin setup token override (tests). Defaults to config.adminSetupToken (ADMIN_SETUP_TOKEN). */
+  adminSetupToken?: string | null;
 }
 
 export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyInstance> {
@@ -320,9 +328,12 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   });
   let authenticatedSocketCount = 0;
   const app = Fastify({ logger: false });
+  const adminStore = new AdminStore(db, options.adminUserIds ?? config.adminUserIds);
+  let adminSettingsTick: ReturnType<typeof setInterval> | undefined;
 
   app.addHook("onResponse", async (_request, reply) => {
     recordHttpRequest(reply.elapsedTime, reply.statusCode);
+    recordHttpResponse(reply.statusCode);
   });
 
   app.setErrorHandler((error, request, reply) => {
@@ -505,6 +516,23 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     },
   });
   await app.register(rateLimit, { max: 120, timeWindow: "1 minute" });
+
+  // Maintenance mode (admin game setting), registered after the global rate limiter so its per-request
+  // authorization lookup is always rate-limited. Non-admin gameplay writes are refused with 503.
+  // Auth, admin console, health and reads stay available so admins can sign in and turn it off.
+  app.addHook("preHandler", async (request, reply) => {
+    if (!gameSettings().maintenanceMode) return;
+    if (request.method === "GET" || request.method === "HEAD" || request.method === "OPTIONS") return;
+    const path = request.url.split("?")[0];
+    if (path.startsWith("/auth/") || path.startsWith("/admin")) return;
+    try {
+      await request.jwtVerify();
+      const sub = (request.user as { sub?: unknown }).sub;
+      if (typeof sub === "string" && await adminStore.isAdmin(sub)) return;
+    } catch { /* not signed in: treated as non-admin */ }
+    return reply.code(503).send({ error: "MAINTENANCE", message: "The game is in maintenance. Please try again soon." });
+  });
+
   await app.register(swagger, {
     openapi: {
       openapi: "3.1.0",
@@ -547,6 +575,10 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
 
   app.addHook("onListen", () => {
   backgroundTasks.run("captured_world_creatures_load_failed", () => ensureCapturedWorldCreaturesLoaded());
+  // Live admin game settings: load now, then poll so every instance converges within 30 s.
+  backgroundTasks.run("admin_settings_load_failed", () => adminStore.loadSettings());
+  adminSettingsTick = setInterval(() => { backgroundTasks.run("admin_settings_load_failed", () => adminStore.loadSettings()); }, 30_000);
+  adminSettingsTick.unref();
   heartbeat = setInterval(() => {
     for (const socket of sockets) {
       if (socket.readyState === socket.OPEN) socket.ping();
@@ -774,6 +806,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   
   app.addHook("onClose", async () => {
     shuttingDown = true;
+    if (adminSettingsTick) clearInterval(adminSettingsTick);
     if (invasionTick) clearInterval(invasionTick);
     if (auctionTick) clearInterval(auctionTick);
     if (worldEventTick) clearInterval(worldEventTick);
@@ -881,7 +914,18 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     },
   );
 
-  await registerAuthRoutes(app, db);
+  await registerAuthRoutes(app, db, { adminGuard: adminStore });
+  registerAdminRoutes(app, db, adminStore, { setupToken: options.adminSetupToken === undefined ? config.adminSetupToken : options.adminSetupToken });
+  /**
+   * Admin free shop (t275u): the price is decided here, server-side, from the
+   * authenticated user's UUID (env allowlist or admin_accounts). No client field can
+   * request it; every free purchase is written to admin_audit_log.
+   */
+  const shopPriceFor = async (userId: string, listGold: bigint): Promise<{ totalGold: bigint; adminFree: boolean }> =>
+    (await adminStore.isAdmin(userId)) ? { totalGold: 0n, adminFree: true } : { totalGold: listGold, adminFree: false };
+  const auditFreePurchase = (userId: string, itemId: string, quantity: number, listGold: bigint, transactionId: string): void => {
+    backgroundTasks.run("admin_free_purchase_audit_failed", () => adminStore.audit(userId, "shop.free_purchase", { itemId, quantity, listGold: listGold.toString(), transactionId }));
+  };
   registerCreatureResearchRoutes(app, db, players);
   const pushPlayerState = (userId: string): void => {
     const player = players.get(userId);
@@ -925,8 +969,9 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       try {
         const item = getShopItem(request.body.itemId);
         if (!item) return reply.code(404).send({ error: "SHOP_ITEM_NOT_FOUND" });
-        const totalGold = calculatePurchase(item, request.body.quantity);
-        if (totalGold === null) return reply.code(400).send({ error: "INVALID_PURCHASE_QUANTITY" });
+        const listGold = calculatePurchase(item, request.body.quantity);
+        if (listGold === null) return reply.code(400).send({ error: "INVALID_PURCHASE_QUANTITY" });
+        const { totalGold, adminFree } = await shopPriceFor(userId, listGold);
         await players.loadOrCreate(userId);
         const purchase = await runWithOptionalRequestLock(
           sessionBuffer,
@@ -935,7 +980,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
           () => { throw new Error("REQUEST_DUPLICATE"); },
           userId,
         );
-        return { requestId: request.body.requestId, transactionId: purchase.transactionId, itemId: item.id, quantity: request.body.quantity, totalGold: totalGold.toString(), state: purchase.state };
+        if (adminFree) auditFreePurchase(userId, item.id, request.body.quantity, listGold, purchase.transactionId);
+        return { requestId: request.body.requestId, transactionId: purchase.transactionId, itemId: item.id, quantity: request.body.quantity, totalGold: totalGold.toString(), state: purchase.state, ...(adminFree ? { adminFree: true } : {}) };
       } catch (error) {
         if (error instanceof Error && error.message === "REQUEST_DUPLICATE") {
           return reply.code(409).send({ error: "REQUEST_DUPLICATE" });
@@ -967,6 +1013,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     sockets.add(socket);
     setWebSocketConnections(sockets.size);
     let userId: string | null = null;
+    let sessionRowId: string | null = null;
+    let sessionClosed = false;
     let messageWindowStartedAt = Date.now();
     let messageWindowCount = 0;
     let authDeadline: NodeJS.Timeout | null = setTimeout(() => {
@@ -1026,6 +1074,11 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
               throw new Error("invalid_subject");
             }
             const authenticatedUserId = payload.sub;
+            if (gameSettings().maintenanceMode && !(await adminStore.isAdmin(authenticatedUserId))) {
+              send(socket, { type: "error", code: "MAINTENANCE" });
+              socket.close(1013, "maintenance");
+              return;
+            }
             const pendingUnload = pendingPlayerUnloads.get(authenticatedUserId);
             if (pendingUnload) await pendingUnload;
             const state = await players.loadOrCreate(authenticatedUserId);
@@ -1050,6 +1103,12 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
             const spawnedAt = Date.now();
             if (state.health <= 0) performRespawn(authenticatedUserId, spawnedAt);
             else if (isFreshSpawn(state)) grantSpawnGrace(authenticatedUserId, spawnedAt);
+            // Aggregate stats only (DAU/MAU, session length, retention): user id + timestamps.
+            backgroundTasks.run("player_session_start_failed", async () => {
+              const row = await db.query<{ id: string }>("INSERT INTO player_sessions (user_id) VALUES ($1) RETURNING id", [authenticatedUserId]);
+              sessionRowId = row.rows[0]?.id ?? null;
+              if (sessionRowId && sessionClosed) await db.query("UPDATE player_sessions SET ended_at=CURRENT_TIMESTAMP WHERE id=$1 AND ended_at IS NULL", [sessionRowId]);
+            });
             send(socket, { type: "auth_ok", userId: authenticatedUserId });
             send(socket, { type: "player_state", state: serializePlayerState(state) });
             sendCreatureSnapshot(socket, ownedCreatures);
@@ -1587,9 +1646,11 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
               await players.loadOrCreate(authenticatedUserId);
               const item = getShopItem(message.itemId);
               if (!item) return { type: "error", code: "SHOP_ITEM_NOT_FOUND" };
-              const totalGold = calculatePurchase(item, message.quantity);
-              if (totalGold === null) return { type: "error", code: "INVALID_PURCHASE_QUANTITY" };
+              const listGold = calculatePurchase(item, message.quantity);
+              if (listGold === null) return { type: "error", code: "INVALID_PURCHASE_QUANTITY" };
+              const { totalGold, adminFree } = await shopPriceFor(authenticatedUserId, listGold);
               const purchase = await players.purchase(authenticatedUserId, message.requestId, item, message.quantity, totalGold);
+              if (adminFree) auditFreePurchase(authenticatedUserId, item.id, message.quantity, listGold, purchase.transactionId);
               return {
                 type: "shop_purchase_result",
                 requestId: message.requestId,
@@ -2033,6 +2094,11 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       }
       sockets.delete(socket);
       setWebSocketConnections(sockets.size);
+      sessionClosed = true;
+      if (sessionRowId) {
+        const endedSession = sessionRowId;
+        backgroundTasks.run("player_session_end_failed", () => db.query("UPDATE player_sessions SET ended_at=CURRENT_TIMESTAMP WHERE id=$1 AND ended_at IS NULL", [endedSession]));
+      }
       if (userId !== null) {
         authenticatedSocketCount = Math.max(0, authenticatedSocketCount - 1);
         setWebSocketAuthenticated(authenticatedSocketCount);

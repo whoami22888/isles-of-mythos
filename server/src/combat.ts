@@ -1,3 +1,4 @@
+import { gameSettings } from "./admin/game-settings.js";
 export type DamageType = "physical" | "fire" | "water" | "earth" | "air" | "lightning" | "ice" | "shadow" | "light" | "arcane";
 export type StatusEffectId = "burn" | "poison" | "slow" | "stun";
 
@@ -226,12 +227,14 @@ export function tickCreatureAi(target: CombatTarget, candidates: Iterable<{ user
 
 export function createCombatTarget(id: string, species: string, x: number, y: number, level: number): CombatTarget {
   const stats = CREATURE_STATS[species] ?? { health: 50, defense: 3, element: "physical", speed: 1.5, attack: 8, aggroRange: 5, attackRange: 1.2, attackCooldownMs: 1400 };
+  // Admin AI settings (validated 0.25-3), applied when a creature is spawned.
+  const ai = gameSettings().ai;
   const scaledHealth = stats.health + Math.max(0, level - 1) * 10;
   return {
     id, species, x, y, hitboxRadius: 0.35, level, health: scaledHealth, maxHealth: scaledHealth,
     defense: stats.defense + Math.max(0, level - 1), element: stats.element,
-    speed: stats.speed, attack: stats.attack + Math.max(0, level - 1) * 2,
-    stamina: 100, maxStamina: 100, aiState: "idle", aggroRange: stats.aggroRange, attackRange: stats.attackRange,
+    speed: stats.speed, attack: Math.max(1, Math.round((stats.attack + Math.max(0, level - 1) * 2) * ai.creatureAttackMultiplier)),
+    stamina: 100, maxStamina: 100, aiState: "idle", aggroRange: stats.aggroRange * ai.creatureAggroMultiplier, attackRange: stats.attackRange,
     attackCooldownMs: stats.attackCooldownMs,
     nextAttackAt: 0, nextAbilityAt: 0, statuses: [], threat: new Map(),
   };

@@ -1,4 +1,5 @@
 import type {Pool,PoolClient} from "pg";
+import { gameSettings } from "./admin/game-settings.js";
 import { addGoldDoubloons, addTriumphBadges, applyInventoryDelta, cloneInventory, type Inventory } from "./economy.js";
 
 export const INVASION_PHASES=["WARNING","MUSTER","ARRIVAL","ASSAULT","BATTLE","RESOLUTION","REWARD","COOLDOWN","COMPLETE"] as const;
@@ -162,7 +163,7 @@ private async advance(c:PoolClient,inv:{id:string;phase:InvasionPhase;phase_star
  }
  private async materializeWaves(c:PoolClient,invasionId:string,threat:number){
   const exists=await c.query("SELECT 1 FROM invasion_waves WHERE invasion_id=$1 LIMIT 1",[invasionId]);if(exists.rows[0])return;
-  for(const [i,w] of buildWavePlan(threat).entries()){const qty=w.quantity,health=qty*w.health;await c.query("INSERT INTO invasion_waves(invasion_id,wave_number,unit_type,category,quantity,max_health,current_health,attack,defense,status,aggro_range) VALUES($1,$2,$3,$4,$5,$6,$6,$7,$8,'queued',$9)",[invasionId,i+1,w.unitType,w.category,qty,health,w.attack,w.defense,w.aggroRange])}
+  for(const [i,w] of buildWavePlan(threat).entries()){const qty=w.quantity,health=qty*w.health;await c.query("INSERT INTO invasion_waves(invasion_id,wave_number,unit_type,category,quantity,max_health,current_health,attack,defense,status,aggro_range) VALUES($1,$2,$3,$4,$5,$6,$6,$7,$8,'queued',$9)",[invasionId,i+1,w.unitType,w.category,qty,health,w.attack,w.defense,Math.max(1,Math.round(w.aggroRange*gameSettings().ai.invasionAggroMultiplier))])}
   await c.query("UPDATE invasion_waves SET status='active' WHERE invasion_id=$1 AND wave_number=1",[invasionId]);
  }
  private async resolveIfBattleEnded(c:PoolClient,inv:{id:string;threat_score:number}){

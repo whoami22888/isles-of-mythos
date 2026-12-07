@@ -4,6 +4,7 @@ import { performance } from "node:perf_hooks";
 import type { Pool } from "pg";
 import { applyInventoryDelta, runEconomyMutation } from "./economy.js";
 import type { ResourceNode } from "./world.js";
+import { gameSettings } from "./admin/game-settings.js";
 
 const RESOURCE_YIELDS: Record<ResourceNode["type"], { itemId: string; quantity: number; respawnMs: number }> = {
   wood: { itemId: "resource.wood", quantity: 2, respawnMs: 60_000 },
@@ -31,8 +32,10 @@ export async function gatherResource(
   node: ResourceNode,
   timing?: MutationTiming,
 ): Promise<ResourceGatherResult> {
-  const reward = RESOURCE_YIELDS[node.type];
-  if (!reward) throw new Error("RESOURCE_NOT_FOUND");
+  const baseReward = RESOURCE_YIELDS[node.type];
+  if (!baseReward) throw new Error("RESOURCE_NOT_FOUND");
+  // Admin game setting economy.gatherYieldMultiplier (validated 0.5-5); always at least 1.
+  const reward = { ...baseReward, quantity: Math.max(1, Math.round(baseReward.quantity * gameSettings().economy.gatherYieldMultiplier)) };
 
   const client = await measureMutationStage(timing, "poolAcquireMs", () => db.connect());
   if (timing) {

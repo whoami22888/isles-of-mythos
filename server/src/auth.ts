@@ -134,15 +134,31 @@ export function isGameplayAccessToken(payload: { role?: unknown; typ?: unknown }
   return true;
 }
 
+/**
+ * Server-side admin membership + login lockout/audit hooks (t275u). app.ts injects the
+ * DB-backed AdminStore; the default is the ADMIN_USER_IDS env allowlist with no lockout.
+ */
+export interface AdminGuard {
+  isAdmin(userId: string): Promise<boolean>;
+  lockoutRemaining(identifier: string): Promise<number>;
+  recordLoginFailure(identifier: string): Promise<void>;
+  recordLoginSuccess(identifier: string, userId: string): Promise<void>;
+}
+
 export async function registerAuthRoutes(
   app: FastifyInstance,
   db: Pool,
-  options: { adminUserIds?: ReadonlySet<string> } = {},
+  options: { adminUserIds?: ReadonlySet<string>; adminGuard?: AdminGuard } = {},
 ): Promise<void> {
   const adminUserIds = options.adminUserIds ?? config.adminUserIds;
   // Admin membership is provisioned server-side, bound to immutable user UUIDs.
   // Player registration and client JWT claims NEVER grant administrator status.
-  const isAdministrator = (id: string): boolean => adminUserIds.has(id.toLowerCase());
+  const guard: AdminGuard = options.adminGuard ?? {
+    isAdmin: (id: string) => Promise.resolve(adminUserIds.has(id.toLowerCase())),
+    lockoutRemaining: () => Promise.resolve(0),
+    recordLoginFailure: () => Promise.resolve(),
+    recordLoginSuccess: () => Promise.resolve(),
+  };
   await app.register(import("@fastify/jwt"), {
     secret: config.jwtSecret,
     sign: {
@@ -294,14 +310,23 @@ export async function registerAuthRoutes(
     },
     async (request, reply) => {
       const identifier = request.body.identifier.trim().toLowerCase();
+      // Lockout is checked before any password work and applies to every identifier,
+      // so it reveals nothing about whether the account exists.
+      const lockedFor = await guard.lockoutRemaining(identifier);
+      if (lockedFor > 0) {
+        reply.header("retry-after", String(lockedFor));
+        return reply.code(429).send({ error: "ADMIN_LOCKED", message: "Too many failed attempts", retryAfterSeconds: lockedFor });
+      }
       const result = await db.query<UserRow>(
         "SELECT id, username, email, password_hash FROM users WHERE username = $1 OR email = $1 LIMIT 1",
         [identifier],
       );
       const user = result.rows[0];
-      if (!user || !(await argon2.verify(user.password_hash, request.body.password)) || !isAdministrator(user.id)) {
+      if (!user || !(await argon2.verify(user.password_hash, request.body.password)) || !(await guard.isAdmin(user.id))) {
+        await guard.recordLoginFailure(identifier);
         return invalidCredentials(reply);
       }
+      await guard.recordLoginSuccess(identifier, user.id);
       const accessToken = await signAccessToken(reply, user, "admin");
       return { accessToken, role: "admin", user: { id: user.id, username: user.username, email: user.email } };
     },
@@ -364,7 +389,8 @@ export async function registerAuthRoutes(
       }
       // Re-check membership against operator configuration on EVERY privileged
       // request; trusting a role claim alone would make revocation ineffective.
-      if ((request.user as { role?: string }).role !== "admin" || !isAdministrator(request.user.sub)) {
+      const claims = request.user as { role?: string; typ?: string };
+      if (claims.role !== "admin" || claims.typ === "refresh" || !(await guard.isAdmin(request.user.sub))) {
         return invalidCredentials(reply);
       }
       const result = await db.query<Pick<UserRow, "id" | "username" | "email">>(
