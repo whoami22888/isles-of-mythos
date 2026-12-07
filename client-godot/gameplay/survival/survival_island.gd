@@ -31,6 +31,7 @@ var harvest: HarvestController
 var canopy: CanopyFader
 var companion: TidePuck
 var camp: CampBuilder
+var objectives: ObjectiveTracker
 var _wreck_hint_done := false
 const WRECK_LOCAL := Vector3(-2.6, 0.0, 1.2)
 ## Sun-bleached deck boards (the Kenney atlas wood is toy-orange).
@@ -100,6 +101,12 @@ func _ready() -> void:
 	camp.height_at = func(x: float, z: float) -> float: return bay.terrain_height_at(x, z)
 	add_child(camp)
 	hud.build_pressed.connect(func() -> void: camp.try_build())
+	objectives = ObjectiveTracker.new()
+	objectives.name = "Objectives"
+	objectives.hud = hud
+	objectives.companion = companion
+	objectives.camp = camp
+	add_child(objectives)
 	_refresh_obstacles()
 	if not _token.is_empty():
 		_start_session()

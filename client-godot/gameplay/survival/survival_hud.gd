@@ -33,6 +33,9 @@ var first_person := true
 var show_camp := false
 ## Camp build button (offline sandbox recipes; see CampBuilder).
 var show_build := false
+## Current chapter goal (ObjectiveTracker) and chapter progress 0..1.
+var objective := ""
+var objective_progress := 0.0
 var build_enabled := false
 var build_value := "BUILD"
 var build_caption := ""
@@ -245,6 +248,14 @@ func _draw() -> void:
 	_draw_centered(action_label, centre, 26, Color.WHITE if action_enabled else Color(1, 1, 1, 0.45))
 	_draw_round_button(_view_center(), "1ST" if first_person else "3RD", "VIEW")
 	_draw_round_button(_auto_center(), "ON" if auto_work else "OFF", "AUTO")
+	if not objective.is_empty():
+		var box := Rect2(18, 64, 430, 56)
+		draw_rect(box, Color(0.06, 0.05, 0.04, 0.66))
+		draw_rect(Rect2(box.position.x, box.position.y, 5, box.size.y), Color("#ffd166"))
+		draw_string(_font, Vector2(34, 84), "CHAPTER 1 · WASHED ASHORE", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 0.85, 0.55, 0.9))
+		draw_string_outline(_font, Vector2(34, 108), objective, HORIZONTAL_ALIGNMENT_LEFT, 400, 19, 4, Color(0, 0, 0, 0.6))
+		draw_string(_font, Vector2(34, 108), objective, HORIZONTAL_ALIGNMENT_LEFT, 400, 19, Color.WHITE)
+		draw_rect(Rect2(box.position.x + 5, box.end.y - 3, (box.size.x - 5) * objective_progress, 3), Color("#ffd166"))
 	if show_build:
 		var bc := _build_center()
 		draw_circle(bc, 46, Color(0.55, 0.32, 0.1, 0.82) if build_enabled else Color(0.08, 0.06, 0.04, 0.55))
