@@ -2,12 +2,35 @@
 
 A small web admin page served by the game server at **`/admin`**. Admin features: admin login with lockout, a free shop for admins, live game settings and AI options with rollback, a player stats and happiness dashboard, and an audit log.
 
-## Why a server-served web page and not an in-game Godot screen
-- **No admin surface ships in the player APK.** Nothing for an attacker to unpack. Admin and gameplay tokens are kept separate: gameplay routes reject admin tokens, and admin routes reject player tokens.
-- **Works from any browser,** including a phone, without a new APK build or store release when the panel changes.
-- **Strict CSP** (`script-src 'self'`, no inline script, `frame-ancestors 'none'`). All data is rendered with `textContent`. The token is held in memory only, so reloading the page signs you out.
+## Web console and in-game admin mode
+- **Web console (`/admin`)** is the full surface: AI Warden, player lookup and edit, story skip, mail and grants, economy, live settings, devices, logs. Strict CSP (`script-src 'self'`, no inline script, `frame-ancestors 'none'`), all data rendered with `textContent`.
+- **In-game admin mode** (8 Dec): signing in on the title screen's **Admin** tab with the admin credential opens the game on the admin's own player account plus an **ADMIN** button. It gives story skip forward/back and chapter jumps, self-grants (gold, pearls, resources, max pass, all cosmetics), the Warden queue (scan, clear, quarantine, 24 h ban) and live event toggles (2× pass XP, pause rewarded ads).
+- The APK only carries the panel UI. Every action is an admin API call that the server re-authorises per request (admin token role + `admin_accounts`/`ADMIN_USER_IDS`), so the UI alone grants nothing. Admin and gameplay tokens stay separate: gameplay routes reject admin tokens and admin routes reject player tokens. The admin token is held in memory only.
 
-The admin's own game account still gets the free shop in-game, because that is decided server-side from the account UUID.
+The admin's own game account gets the whole shop free in-game, decided server-side from the account UUID.
+
+## Separate admin login, remember device, auto-login
+- **Separate credential:** set `IOM_ADMIN_LOGIN` (login name), `IOM_ADMIN_PASSWORD_HASH` (an `$argon2id$` hash, never the plain password) and `IOM_ADMIN_USER_ID` (the admin's game account UUID). With these set, that account can only enter admin mode with this credential; its normal player password is refused on `/auth/admin/login`.
+  - Make the hash locally, e.g. `node -e "require('argon2').hash(process.argv[1],{type:2}).then(console.log)" '<password>'` in `server/`, and paste only the hash into Render's environment.
+- **Remember device:** with *Remember me* ticked, admin login returns a 32-byte device token. The server stores only its SHA-256 (`admin_devices`, 30 days). The game keeps it in the encrypted `user://` session file; the web console keeps it in `localStorage`.
+- **Auto-login:** on start the game (or page) calls `/auth/admin/device-login`. Each use rotates the token (single-use); a replayed old token is refused. Devices can be revoked from the **Devices** tab. *Remember password* (game only, off by default) stores the password in the same encrypted file.
+
+## Secrets and config (env only, never in git)
+| Name | Secret? | Purpose |
+|---|---|---|
+| `IOM_ADMIN_LOGIN` | yes | separate admin login name |
+| `IOM_ADMIN_PASSWORD_HASH` | yes | argon2id hash of the admin password |
+| `IOM_ADMIN_USER_ID` | yes | admin's game account UUID (also added to the admin allowlist) |
+| `ADMIN_SETUP_TOKEN` | yes | one-time web setup (remove after use) |
+| `ADMIN_USER_IDS` | yes | extra admin account UUIDs |
+| `JWT_SECRET` | yes | signs all tokens |
+| `WARDEN_PACKAGE_NAME` | no | expected Android package (default `com.whoami22888.islesofmythos`) |
+| `WARDEN_SIGNING_CERT_SHA256` | no | comma-separated release signing cert digests |
+| `WARDEN_BUILD_HASHES` | no | comma-separated known-good build hashes |
+| `WARDEN_SCAN_MINUTES` | no | Warden scan interval (default 30, 0 = off) |
+
+## AI Warden
+Server-side anti-cheat (`server/src/warden/`): rule-based limits plus robust statistics (median/MAD z-scores against the active population) over gain rate, hoarding, voyage times, anti-cheat evidence (speed/teleport, duplication) and client attestation (package, signing cert, build hash, debugger). Scores decay with a 24 h half-life. Auto-mitigation only escalates and never bans: watch (30) → shadow-limit (60, voyage records hidden) → quarantine (85, trades, auctions and guild bank refused). Bans, clears and rollbacks are admin actions, each logged with evidence and before/after balances. Attestation is client-reported; Play Integrity token verification is not implemented yet.
 
 ## Setting the admin password (one time)
 No password or default credential exists in the code or the repo.
@@ -21,7 +44,7 @@ No password or default credential exists in the code or the repo.
 5. Sign in on the same page with that username and password.
 6. **Remove `ADMIN_SETUP_TOKEN`** from the Render environment. Setup is already closed, and removing the token turns the endpoint off completely (404).
 
-The same username and password also work in the game's normal login. In-game, that account's shop purchases cost 0 gold.
+Without the separate `IOM_ADMIN_*` credential, the same username and password also work in the game's normal login. In-game, that account's shop purchases are free.
 
 Alternative: the existing `ADMIN_USER_IDS` env allowlist still works. It is a comma-separated list of user UUIDs, and each account keeps its own password.
 

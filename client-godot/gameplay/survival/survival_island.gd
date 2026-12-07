@@ -54,6 +54,7 @@ var _store_panel: StorePanel
 var crystal: CrystalChoice
 var retention: IslesRetention
 var _quests_panel: QuestsPanel
+var _admin_panel: AdminPanel
 var _login_prompted := false
 ## Chapter 3 sailing: 0 ashore, 1 sailing, 2 privateer engaged, 3 won.
 var sail: SailBattle
@@ -153,6 +154,8 @@ func _ready() -> void:
 	hud.top_buttons.append({"id": "pass", "label": "PASS"})
 	hud.top_buttons.append({"id": "shop", "label": "SHOP"})
 	hud.top_buttons.append({"id": "quests", "label": "QUESTS"})
+	if IslesAdmin.active():
+		hud.top_buttons.append({"id": "admin", "label": "ADMIN"})
 	hud.top_button_pressed.connect(_on_top_button)
 	store = IslesStore.new()
 	store.name = "IslesStore"
@@ -237,6 +240,8 @@ func _on_top_button(id: String) -> void:
 			open_store(id)
 		"quests":
 			open_quests("calendar" if retention.can_claim_login() else "daily")
+		"admin":
+			open_admin()
 		"quality":
 			quality = IslesQuality.Level.LOW if quality == IslesQuality.Level.HIGH else IslesQuality.Level.HIGH
 			IslesQuality.save_level(quality)
@@ -1053,6 +1058,34 @@ func _on_world_chunk(_request_id: String, chunk: Dictionary) -> void:
 			_server_nodes.erase(id)
 	_refresh_obstacles()
 
+## In-game admin mode (only when the boot screen signed in an administrator).
+func open_admin(tab := "story") -> AdminPanel:
+	if not IslesAdmin.active():
+		return null
+	if is_instance_valid(_admin_panel):
+		_admin_panel.show_tab(tab)
+		return _admin_panel
+	_admin_panel = AdminPanel.new()
+	_admin_panel.tab = tab
+	hud.overlay_open = true
+	_admin_panel.tree_exiting.connect(func() -> void: hud.overlay_open = false)
+	_admin_panel.story_changed.connect(_reload_after_admin)
+	hud.add_child(_admin_panel)
+	return _admin_panel
+
+## A story skip changes server progress; rebuild the island from the server
+## so every scene, objective and camp spot matches the new position.
+func _reload_after_admin() -> void:
+	if _token.is_empty() or not is_inside_tree():
+		return
+	var fresh = (load("res://gameplay/survival/survival_island.tscn") as PackedScene).instantiate()
+	fresh.begin_authenticated_session(_endpoint, _token, _refresh)
+	if _client:
+		_client.queue_free()
+	get_tree().root.add_child(fresh)
+	get_tree().current_scene = fresh
+	queue_free()
+
 func _open_camp() -> void:
 	if _token.is_empty():
 		return
@@ -1066,11 +1099,30 @@ func _open_camp() -> void:
 
 # --- Capture hooks (render tests) ------------------------------------------
 
+## Admin panel render with a canned admin API (no network).
+func _capture_admin(tab: String) -> void:
+	IslesAdmin.begin("http://127.0.0.1:9", "capture", "u-admin", "captain")
+	var replies := {
+		"/admin/api/players/u-admin": {"story": {"steps": ["wreck", "feed", "crystal", "campfire", "lean_to", "smoke", "talk", "deliver", "launch", "reef", "privateer", "bottle"]}},
+		"/admin/api/warden/cases": {"cases": [
+			{"userId": "u1", "username": "reefrunner", "status": "quarantined", "score": 91, "reason": "DUPLICATE_EXPLOIT, GAIN_RATE_CAP"},
+			{"userId": "u2", "username": "gullking", "status": "shadow_limited", "score": 64, "reason": "SPEED_TELEPORT"},
+			{"userId": "u3", "username": "tidewalker", "status": "watch", "score": 33, "reason": "HOARD_OUTLIER"}]},
+	}
+	var panel := AdminPanel.new()
+	panel.tab = tab
+	panel.request_sender = func(_m: int, path: String, _b: Variant, done: Callable) -> void: done.call(200, replies.get(path.split("?")[0], {}))
+	hud.overlay_open = true
+	hud.add_child(panel)
+
 ## Places the player for a named screenshot.
 func capture_pose(pose: String) -> void:
 	retention.save_path = "user://capture_retention.cfg"
 	if pose in ["sail_reef", "sail_fight", "sail_broadside", "sail_sink", "camp_dusk", "camp_close", "smoke_view", "silas_meet", "silas_fp", "privateer", "raft_build", "companion_work"]:
 		crystal.choose("shatter", false)
+	if pose.begins_with("admin_"):
+		_capture_admin(pose.trim_prefix("admin_"))
+		return
 	match pose:
 		"fp_beach":
 			_place(Vector3(1.0, 0, 0.6), PI * 1.4, -0.04, true)

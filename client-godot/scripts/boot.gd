@@ -963,14 +963,46 @@ func _prefill_saved_fields() -> void:
         _endpoint.text = endpoint
 
 func _has_saved_session() -> bool:
-    return not str(_session.get_value("session", "refresh_token", "")).is_empty()
+    return not str(_session.get_value("session", "refresh_token", "")).is_empty() or _has_admin_device()
+
+func _has_admin_device() -> bool:
+    return not str(_session.get_value("session", "admin_device", "")).is_empty()
 
 func _auto_sign_in() -> void:
+    if _busy:
+        return
+    if _has_admin_device():
+        _prompt.text = "SETTING SAIL…"
+        _admin_device_login(str(_session.get_value("session", "admin_device", "")))
+        return
     var refresh := str(_session.get_value("session", "refresh_token", ""))
-    if _busy or refresh.is_empty():
+    if refresh.is_empty():
         return
     _prompt.text = "SETTING SAIL…"
     _auto_login(refresh)
+
+## Remembered admin device: a rotating single-use token (only its hash is on
+## the server). Each use returns the next token, an admin token and a player
+## session for the same account.
+func _admin_device_login(device_token: String) -> void:
+    var endpoint := _endpoint.text.strip_edges()
+    var base := _auth_base_url_for_endpoint(endpoint)
+    if base.is_empty():
+        _status.text = "Saved admin device needs a valid server URL."
+        _open_login(false)
+        return
+    _pending_kind = "admin_device"
+    _pending_auth_endpoint = endpoint
+    _set_busy(true)
+    _status.text = "Signing in administrator…"
+    var headers := PackedStringArray(["Content-Type: application/json", "Accept: application/json"])
+    var error := _http.request(base + "/auth/admin/device-login", headers, HTTPClient.METHOD_POST, JSON.stringify({"deviceToken": device_token, "withPlayerSession": true}))
+    if error != OK:
+        _pending_kind = ""
+        _pending_auth_endpoint = ""
+        _set_busy(false)
+        _status.text = "Could not reuse the remembered admin device."
+        _open_login(false)
 
 func _auto_login(refresh: String) -> void:
     var endpoint := _endpoint.text.strip_edges()
@@ -997,7 +1029,7 @@ func _load_saved_session() -> void:
     var refresh := str(_session.get_value("session", "refresh_token", ""))
     var password := str(_session.get_value("session", "password", ""))
     _loading_session = true
-    _remember_me.button_pressed = not refresh.is_empty()
+    _remember_me.button_pressed = not refresh.is_empty() or _has_admin_device()
     _remember_password.button_pressed = not password.is_empty()
     _loading_session = false
 
@@ -1006,7 +1038,7 @@ func _passphrase() -> String:
 
 func _config_text(cfg: ConfigFile) -> String:
     var lines := PackedStringArray(["[session]"])
-    for key in ["username", "refresh_token", "password", "endpoint"]:
+    for key in ["username", "refresh_token", "admin_device", "password", "endpoint"]:
         if not cfg.has_section_key("session", key):
             continue
         var raw := str(cfg.get_value("session", key))
@@ -1034,7 +1066,7 @@ func _write_session() -> void:
     var passphrase := _passphrase()
     if passphrase.is_empty():
         return
-    if not _session.has_section_key("session", "username") and not _session.has_section_key("session", "refresh_token") and not _session.has_section_key("session", "password"):
+    if not _session.has_section_key("session", "username") and not _session.has_section_key("session", "refresh_token") and not _session.has_section_key("session", "password") and not _session.has_section_key("session", "admin_device"):
         _erase_session_file()
         return
     var file := FileAccess.open_encrypted_with_pass(SESSION_PATH, FileAccess.WRITE, passphrase)
@@ -1063,7 +1095,7 @@ func _erase_session_file() -> void:
 func _store_secrets(endpoint: String, refresh: String, typed_password: String) -> void:
     var keep_refresh := _remember_me.button_pressed and _mode != "admin" and not refresh.is_empty()
     var keep_password := _remember_password.button_pressed and not typed_password.is_empty()
-    if not keep_refresh and not keep_password:
+    if not keep_refresh and not keep_password and not _has_admin_device():
         _session = ConfigFile.new()
         _erase_session_file()
         return
@@ -1083,6 +1115,7 @@ func _store_secrets(endpoint: String, refresh: String, typed_password: String) -
 
 func _drop_refresh_token() -> void:
     _session.erase_section_key("session", "refresh_token")
+    _session.erase_section_key("session", "admin_device")
     _loading_session = true
     _remember_me.button_pressed = false
     _loading_session = false
@@ -1094,6 +1127,7 @@ func _on_remember_me_toggled(on: bool) -> void:
     if on:
         return
     _session.erase_section_key("session", "refresh_token")
+    _session.erase_section_key("session", "admin_device")
     if not _remember_password.button_pressed:
         _session.erase_section_key("session", "username")
     _write_session()
@@ -1109,6 +1143,7 @@ func _on_remember_password_toggled(on: bool) -> void:
 
 func _on_sign_out_pressed() -> void:
     GameManager.end_session()
+    IslesAdmin.end()
     _http.cancel_request()
     _pending_auth_endpoint = ""
     _pending_kind = ""
@@ -1186,6 +1221,11 @@ func _auth_base_url_for_endpoint(endpoint: String) -> String:
 func _auth_payload(identifier: String, password: String, email: String, mode: String) -> Dictionary:
     if mode == "register":
         return {"username": identifier, "email": email, "password": password}
+    if mode == "admin":
+        # Admin sign-in also opens the admin's own player session (admin mode
+        # in game) and, with Remember me, registers this device.
+        return {"identifier": identifier, "password": password, "withPlayerSession": true,
+            "rememberDevice": _remember_me.button_pressed, "deviceLabel": OS.get_model_name().left(60)}
     return {"identifier": identifier, "password": password}
 
 func _set_busy(value: bool) -> void:
@@ -1239,6 +1279,9 @@ func _on_auth_completed(result: int, response_code: int, _headers: PackedStringA
     if kind == "refresh":
         _finish_refresh(result, response_code, body, authenticated_endpoint)
         return
+    if kind == "admin_device":
+        _finish_admin_device(result, response_code, body, authenticated_endpoint)
+        return
     var typed_password := _password.text
     _password.clear()
     _set_busy(false)
@@ -1278,10 +1321,11 @@ func _on_auth_completed(result: int, response_code: int, _headers: PackedStringA
         if decoded.get("role", "") != "admin":
             _status.text = "Administrator access denied."
             return
-        # No admin gameplay or privileged actions are exposed by this screen.
-        # An admin refresh token is never stored. A password is stored only when Remember password is on.
+        # The admin password is stored only when Remember password is on; the
+        # remembered device is a separate rotating token, never the password.
+        _store_admin_device(decoded)
         _store_secrets(authenticated_endpoint, "", typed_password)
-        _status.text = "Administrator authenticated. Management console is not enabled in this build."
+        _enter_admin_mode(decoded, authenticated_endpoint)
         return
 
     _store_secrets(authenticated_endpoint, _refresh_token, typed_password)
@@ -1318,6 +1362,52 @@ func _finish_refresh(result: int, response_code: int, body: PackedByteArray, end
     _drop_refresh_token()
     _status.text = "Saved session expired. Sign in again."
     _open_login(false)
+
+func _finish_admin_device(result: int, response_code: int, body: PackedByteArray, endpoint: String) -> void:
+    _set_busy(false)
+    var decoded = JSON.parse_string(body.get_string_from_utf8())
+    if result == HTTPRequest.RESULT_SUCCESS and response_code >= 200 and response_code < 300 and decoded is Dictionary and decoded.get("role", "") == "admin":
+        _store_admin_device(decoded)
+        _enter_admin_mode(decoded, endpoint)
+        return
+    if result != HTTPRequest.RESULT_SUCCESS or response_code == 0 or response_code >= 500:
+        _status.text = "Cannot reach the server. Admin device kept; try again."
+        _open_login(false)
+        return
+    _session.erase_section_key("session", "admin_device")
+    _write_session()
+    _switch_mode("admin")
+    _status.text = "Remembered admin device expired or was revoked. Sign in again."
+    _open_login(false)
+
+func _store_admin_device(decoded: Dictionary) -> void:
+    var next = decoded.get("deviceToken", "")
+    if _remember_me.button_pressed and next is String and not next.is_empty():
+        _session.set_value("session", "admin_device", next)
+    else:
+        _session.erase_section_key("session", "admin_device")
+    if not _endpoint.text.strip_edges().is_empty():
+        _session.set_value("session", "endpoint", _endpoint.text.strip_edges())
+    _write_session()
+
+## Admin mode: the admin token stays in memory (IslesAdmin) and gameplay runs
+## on the admin's own player session, so the shop is free (server-side) and the
+## in-game ADMIN panel can skip story steps.
+func _enter_admin_mode(decoded: Dictionary, endpoint: String) -> void:
+    var user = decoded.get("user", {})
+    var player = decoded.get("player", {})
+    var admin_token = decoded.get("accessToken", "")
+    if not (user is Dictionary) or not (player is Dictionary) or not (admin_token is String) or str(player.get("accessToken", "")).is_empty():
+        _status.text = "Administrator authenticated, but the server sent no player session."
+        return
+    if endpoint.is_empty():
+        _status.text = "Authentication response had no matching server. Sign in again."
+        return
+    IslesAdmin.begin(_auth_base_url_for_endpoint(endpoint), admin_token, str(user.get("id", "")), str(user.get("username", "")))
+    _refresh_token = str(player.get("refreshToken", ""))
+    _status.text = "Administrator authenticated. Entering admin mode…"
+    _adapter.configure(endpoint, str(player.get("accessToken", "")))
+    _adapter.connect_to_server()
 
 func _on_status_changed(status: String) -> void:
     _status.text = status
