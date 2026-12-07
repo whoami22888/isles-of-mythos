@@ -85,6 +85,8 @@ func _ready() -> void:
 	_ball_scene = load(BALL)
 	player_ship = _make_ship("SilasCutter", sail_tint, Color.WHITE)
 	enemy = _make_ship("UtcPrivateer", UTC_SAIL, UTC_STRIPE)
+	_man_deck(player_ship, ["silas", "crew_bosun", "crew_gunner"])
+	_man_deck(enemy, ["utc_officer", "utc_marine", "utc_gunner", "utc_marine"])
 	_player_fx = _add_fx(player_ship)
 	_enemy_fx = _add_fx(enemy)
 	for ship in [player_ship, enemy]:
@@ -387,6 +389,26 @@ func _make_ship(ship_name: String, sail: Color, flag: Color) -> Node3D:
 	IslesArtDirection.apply(model, -IslesArtDirection.sun_rays())
 	_double_sided(model)
 	return root
+
+## Deck positions in the ship model's space (bow along -X). All on the main
+## deck amidships; y is the deck surface there, measured from the mesh's
+## upward faces (the raised fore and aft decks are avoided).
+const DECK_SPOTS := [Vector3(-2.0, 0.98, 0.9), Vector3(0.4, 1.06, -1.0), Vector3(1.5, 1.02, 0.8), Vector3(-1.4, 1.08, -0.9)]
+
+## Puts the cast on deck so a ship reads as crewed: Silas's pirates on the
+## cutter, navy-and-brass UTC marines on the privateer.
+func _man_deck(ship: Node3D, roles: Array) -> void:
+	var model := ship.get_node_or_null("Bob/Model") as Node3D
+	if model == null:
+		return
+	for i in mini(roles.size(), DECK_SPOTS.size()):
+		var sailor := IslesPirateCast.spawn(roles[i], 1.75)
+		if sailor == null:
+			continue
+		model.add_child(sailor)
+		sailor.position = DECK_SPOTS[i]
+		sailor.rotation.y = PI * 0.5 if DECK_SPOTS[i].z > 0.0 else -PI * 0.5
+		IslesArtDirection.apply(sailor, -IslesArtDirection.sun_rays())
 
 static var _double_shader: Shader
 

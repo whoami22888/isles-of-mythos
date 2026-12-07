@@ -16,9 +16,11 @@ const KENNEY := "res://assets/opening/kenney/"
 ## Quaternius Ultimate Modular Men (CC0): rigged, realistically proportioned
 ## humans with Idle/Walk/Run/Interact/Sword_Slash/Roll clips.
 const UMC := "res://assets/rebuild/quaternius_umc/"
-const ACTOR_MODELS := {
-	"Captain": "Adventurer.glb", "CrewA": "Beach.glb", "CrewB": "Farmer.glb",
-	"CrewC": "Casual_2.glb", "CrewD": "Beach.glb", "Navy": "King.glb", "NavyB": "Casual_2.glb",
+const ACTOR_MODELS := {"Captain": "Adventurer.glb"}
+## Everyone but the player is a Pirate Kit pirate (free crew) or UTC marine.
+const ACTOR_ROLES := {
+	"CrewA": "crew_bosun", "CrewB": "crew_gunner", "CrewC": "crew_hand", "CrewD": "crew_gunner",
+	"Navy": "utc_officer", "NavyB": "utc_marine",
 }
 const LOOPED_CLIPS := ["Idle", "Walk", "Run", "Interact", "Idle_Sword", "Idle_Neutral"]
 const TENTACLE_SCENE := "res://assets/rebuild/quaternius_pirate/Enemy_Tentacle.glb"
@@ -732,7 +734,12 @@ func _make_actor(parent: Node, actor_name: String, at: Vector3) -> Node3D:
 	return actor
 
 func _instance_rig(actor_name: String = "") -> Node3D:
-	var file: String = ACTOR_MODELS.get(actor_name, "Casual_2.glb")
+	if ACTOR_ROLES.has(actor_name):
+		var pirate := IslesPirateCast.spawn(ACTOR_ROLES[actor_name])
+		if pirate:
+			pirate.scale = Vector3.ONE
+			return pirate
+	var file: String = ACTOR_MODELS.get(actor_name, "Adventurer.glb")
 	var packed = load(UMC + file)
 	if packed == null:
 		return null
@@ -1213,7 +1220,7 @@ func _spawn_boarder(index: int, hp: int) -> void:
 	boarder.set_meta("from", from)
 	boarder.set_meta("to", to)
 	boarder.global_position = from
-	_paint_actor(boarder, Color(0.62, 0.72, 0.95))
+	# UTC marines already wear the navy palette (IslesPirateCast).
 	_boarders.append(boarder)
 
 func _fit_height(holder: Node3D, meters: float) -> Node3D:

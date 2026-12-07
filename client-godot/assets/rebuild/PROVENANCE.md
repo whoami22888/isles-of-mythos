@@ -70,6 +70,14 @@ Assets used by `client-godot/gameplay/survival/` (first-person survival island) 
 | Enemy_Tentacle.glb | fe9c017a5d675f348ce12f93e9ab68dbd22fdc940d98a95e2751a11be8ed3366 |
 | Prop_Cannon.glb | d58fd628b4adca7143eb821c3e15de6acb86e1a00443e82f18d67bb5d89dd26d |
 | Prop_Barrel.glb | 71f684bc035bca0ab012e474ed486bbca24112dba4541d16587b09d6bc67e9a9 |
+| Characters_Anne.glb | d15cc951437fd805a4ebc85b0fd95e031b5c6298227facb8655ddf21bc902d69 |
+| Characters_Captain_Barbarossa.glb | d53e69e5890f5dbeb9cb7f04a79cc376e78cbedd353152d44a4c5a9093f7cc74 |
+| Characters_Henry.glb | 751bfc8adcd8021384db347285525fb5b1a797994359161a270936b8a8e541ef |
+| Characters_Mako.glb | f988c36dfb8b30e9f994d1728e30870bae1e0d259129d5183bb828f2d1bbb325 |
+| Characters_Sharky.glb | 68028eab31e61480a2e36547ad0f3b4ded7ea2027c323a7dd3ca8b4def76b61b |
+
+- Characters (rigged, Idle/Walk/Run/Sword/Punch/Wave/... clips) are used by `gameplay/survival/pirate_cast.gd` for Silas, the intro crew and UTC privateers. Mako and Sharky (shark-men) are packed for later chapters.
+- `Atlas_Pirate_UTC.png` SHA-256 `6fec2c30adb5437cdcd2baf2d871b41e21f4637346c6b87a059146842f3c19f3` is our recolour of the kit's `Atlas_Pirate.png` (SHA-256 `a538d23f834ab4233d871cb9688f98ff574fc31b00e4dd99b9b42750f577ede4`) into the UTC navy/slate/brass palette, made by `scripts/make_utc_pirate_atlas.py`.
 
 ## Grab3D Palm Tree, light version (CC0-1.0) — `palms/`
 
