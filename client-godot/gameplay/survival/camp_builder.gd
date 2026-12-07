@@ -30,6 +30,9 @@ var hud: SurvivalHud
 var island: Node3D
 var height_at: Callable
 var live := false
+## Live sessions: (recipe_id, bay-local spot, yaw) -> server build; the
+## structure is placed when the server accepts (SurvivalLive.built).
+var server_build: Callable
 var placed: Dictionary = {}
 var _fire_lights: Array[OmniLight3D] = []
 var _clock := 0.0
@@ -57,7 +60,7 @@ func _process(delta: float) -> void:
 	if hud == null:
 		return
 	var recipe := next_recipe()
-	hud.show_build = not live and not recipe.is_empty()
+	hud.show_build = (not live or server_build.is_valid()) and not recipe.is_empty()
 	if hud.show_build:
 		hud.build_value = recipe["label"]
 		hud.build_caption = _cost_text(recipe["cost"])
@@ -76,10 +79,14 @@ func _cost_text(cost: Dictionary) -> String:
 ## BUILD tapped. Returns the placed root or null.
 func try_build() -> Node3D:
 	var recipe := next_recipe()
-	if live or recipe.is_empty():
+	if recipe.is_empty() or (live and not server_build.is_valid()):
 		return null
 	if not affordable(recipe):
 		hud.toast("Need %s" % _cost_text(recipe["cost"]))
+		return null
+	if live:
+		var at := player.global_position + player.flat_forward() * PLACE_DISTANCE
+		server_build.call(recipe["id"], at, atan2(-player.flat_forward().x, -player.flat_forward().z) + PI)
 		return null
 	var cost: Dictionary = recipe["cost"]
 	for item in cost:

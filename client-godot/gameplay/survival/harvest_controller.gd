@@ -277,12 +277,20 @@ func apply_server_inventory(inventory: Variant) -> void:
 	if not (inventory is Array or inventory is Dictionary):
 		return
 	var totals := {"wood": 0, "stone": 0, "iron": 0, "fibre": 0}
-	var entries: Array = inventory if inventory is Array else (inventory as Dictionary).values()
+	var entries: Array = []
+	if inventory is Dictionary:
+		# player_state sends {"resource.wood": 4, ...}; older payloads sent entries.
+		for key in inventory:
+			var value = inventory[key]
+			entries.append(value if value is Dictionary else {"itemId": str(key), "quantity": value})
+	else:
+		entries = inventory
 	for entry in entries:
 		if not entry is Dictionary:
 			continue
 		var id := str(entry.get("itemId", entry.get("id", "")))
 		var quantity := int(entry.get("quantity", entry.get("count", 0)))
+		id = id.trim_prefix("resource.")
 		if id == "herb":
 			id = "fibre"
 		if totals.has(id):

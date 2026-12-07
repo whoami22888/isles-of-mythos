@@ -51,6 +51,8 @@ var hud: SurvivalHud
 var camp: CampBuilder
 var height_at: Callable
 var live := false
+## Live sessions: Silas works with the server (raft paid on the server).
+var server_deliver: Callable
 var stage: int = Stage.HIDDEN
 var silas: Node3D
 var raft: Node3D
@@ -100,7 +102,7 @@ func build(spot: Vector3) -> void:
 	_settle()
 
 func reveal() -> void:
-	if stage != Stage.HIDDEN or live:
+	if stage != Stage.HIDDEN or (live and not server_deliver.is_valid()):
 		return
 	visible = true
 	camp.light_fire($SilasFire)
@@ -129,7 +131,7 @@ func _process(delta: float) -> void:
 
 ## Action-button override (HarvestController duck-typed interactable).
 func can_interact() -> bool:
-	if live or stage < Stage.FOUND:
+	if (live and not server_deliver.is_valid()) or stage < Stage.FOUND:
 		return false
 	# Delivery beats still play after the stage flips to DELIVERED; keep
 	# NEXT routed to Silas until they finish. Then SAIL starts Chapter 3.
@@ -173,13 +175,23 @@ func interact() -> void:
 		if not affordable():
 			hud.subtitle("SILAS: Timber and rope, captain. %d wood, %d fibre." % [int(raft_cost["wood"]), int(raft_cost["fibre"])], 3.5)
 			return
+		if live:
+			# The server spends the supplies; complete_delivery() runs on success.
+			server_deliver.call()
+			return
 		for item in raft_cost:
 			hud.set_count(item, hud.count(item) - int(raft_cost[item]), false)
-		_play("Interact")
-		_finish_raft()
-		_start_beats(DELIVER_BEATS, func() -> void: _play("Idle_Neutral"))
-		_set_stage(Stage.DELIVERED)
-		_spawn_privateer()
+		complete_delivery()
+
+## Raft finished (offline after spending locally; live after the server accepted).
+func complete_delivery() -> void:
+	if stage != Stage.TALKED:
+		return
+	_play("Interact")
+	_finish_raft()
+	_start_beats(DELIVER_BEATS, func() -> void: _play("Idle_Neutral"))
+	_set_stage(Stage.DELIVERED)
+	_spawn_privateer()
 
 func _start_beats(beats: Array, after: Callable) -> void:
 	_beats = beats

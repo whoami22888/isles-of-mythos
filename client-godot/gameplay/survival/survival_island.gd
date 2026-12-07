@@ -57,6 +57,9 @@ var _quests_panel: QuestsPanel
 var _login_prompted := false
 ## Chapter 3 sailing: 0 ashore, 1 sailing, 2 privateer engaged, 3 won.
 var sail: SailBattle
+var survival_live: SurvivalLive
+## Tests inject a fake HTTP sender for the live bridge.
+var live_request_sender: Callable
 var _sail_end_pending := false
 var chapter3 := 0
 # GO auto-path
@@ -118,7 +121,9 @@ func _ready() -> void:
 	camp.name = "CampBuilder"
 	camp.player = player
 	camp.hud = hud
-	camp.island = self
+	# Structures ride the bay so their bay-local saved spots stay right when the
+	# bay is relocated to a new chunk (live mode).
+	camp.island = bay
 	camp.height_at = func(x: float, z: float) -> float: return bay.terrain_height_at(x, z)
 	add_child(camp)
 	hud.build_pressed.connect(func() -> void: camp.try_build())
@@ -181,6 +186,8 @@ func _ready() -> void:
 	objectives.sail_progress = func() -> int: return chapter3
 	silas_camp.sail_requested.connect(start_sailing)
 	objectives.completed.connect(func(id: String) -> void:
+		if survival_live:
+			survival_live.complete_step(id, crystal.value if crystal else "")
 		store.add_pass_xp("chapter:" + id, int(store.catalog.get("pass", {}).get("xp", {}).get("chapterStep", 30)))
 		if id == "lean_to":
 			silas_camp.reveal()
@@ -714,6 +721,63 @@ func _start_session() -> void:
 		retention.token_refresher = _refresh_access
 		retention.configure_live(base, _token)
 		store.token_refresher = _refresh_access
+		_start_survival_live(base)
+
+## Live island loop: camp, raft, hauls and chapter milestones on the server.
+func _start_survival_live(base: String) -> void:
+	survival_live = SurvivalLive.new()
+	survival_live.name = "SurvivalLive"
+	if live_request_sender.is_valid():
+		survival_live.request_sender = live_request_sender
+	add_child(survival_live)
+	camp.server_build = func(recipe_id: String, spot: Vector3, yaw: float) -> void:
+		survival_live.build(recipe_id, bay.to_local(spot), yaw)
+	silas_camp.server_deliver = survival_live.deliver_raft
+	survival_live.built.connect(func(recipe_id: String, local: Vector3, yaw: float) -> void:
+		camp.place(recipe_id, _height_local(local), yaw, true))
+	survival_live.delivered.connect(silas_camp.complete_delivery)
+	survival_live.hauled.connect(func(quantity: int) -> void:
+		hud.toast("Tide-Puck hauled %d wood" % quantity))
+	survival_live.rewarded.connect(store.refresh)
+	survival_live.failed.connect(func(code: String) -> void:
+		if code == "INSUFFICIENT_INVENTORY":
+			hud.toast("Not enough supplies yet")
+		elif code not in ["STEP_OUT_OF_ORDER", "ALREADY_BUILT", "HAUL_COOLDOWN", "NOT_BONDED"]:
+			hud.toast("Server: " + code))
+	survival_live.progress_loaded.connect(_apply_live_progress)
+	survival_live.token_refresher = _refresh_access
+	survival_live.configure(base, _token)
+
+func _apply_live_progress(progress: Dictionary) -> void:
+	# Authoritative choice and raft price before any delivery is offered.
+	var choice: Variant = progress.get("choice")
+	if choice is String and crystal:
+		crystal.restore(choice)
+	var cost: Variant = progress.get("raftCost")
+	if cost is Dictionary:
+		for key in cost:
+			var item := str(key).trim_prefix("resource.")
+			silas_camp.raft_cost["fibre" if item == "herb" else item] = int(cost[key])
+	for entry in progress.get("camp", []):
+		var id := str(entry.get("structureId", ""))
+		if not camp.placed.has(id):
+			camp.place(id, _height_local(Vector3(float(entry.get("x", 0)), 0, float(entry.get("z", 0)))), float(entry.get("yaw", 0)), false)
+	if bool(progress.get("companion", {}).get("bonded", false)) and companion.state == TidePuck.State.TRAPPED:
+		companion.state = TidePuck.State.FOLLOW
+		for plank in companion._planks:
+			plank.visible = false
+	var steps: Array = progress.get("steps", [])
+	if "deliver" in steps and silas_camp.stage < SilasCamp.Stage.DELIVERED:
+		# Restore quietly (no delivery dialogue on a reload).
+		silas_camp.reveal()
+		silas_camp._finish_raft()
+		silas_camp._set_stage(SilasCamp.Stage.DELIVERED)
+		silas_camp._spawn_privateer()
+	if "privateer" in steps:
+		chapter3 = 3
+		silas_camp.sailed = true
+	elif "reef" in steps:
+		chapter3 = maxi(chapter3, 1)
 
 ## Single-flight access-token renewal for the HTTP clients (POST /auth/refresh;
 ## the refresh token rotates). Callbacks get (ok, access_token).
