@@ -26,14 +26,14 @@ describe("AndroidPublisherVerifier", () => {
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     const sa = JSON.stringify({ client_email: "svc@example.iam.gserviceaccount.com", private_key: privateKey.export({ type: "pkcs8", format: "pem" }) });
     const calls: string[] = [];
-    const fetcher = (async (url: string, init?: RequestInit) => {
+    const fetcher = ((url: string, init?: RequestInit) => {
       calls.push(url);
       if (url.startsWith("https://oauth2.googleapis.com/token")) {
-        expect(String(init?.body)).toContain("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer");
-        return jsonResponse({ access_token: "at", expires_in: 3600 });
+        expect(String(init?.body as string)).toContain("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer");
+        return Promise.resolve(jsonResponse({ access_token: "at", expires_in: 3600 }));
       }
       expect((init?.headers as Record<string, string>).authorization).toBe("Bearer at");
-      return url.includes("/tokens/good") ? jsonResponse({ purchaseState: 0 }) : url.includes("/tokens/pending") ? jsonResponse({ purchaseState: 2 }) : jsonResponse({}, 400);
+      return Promise.resolve(url.includes("/tokens/good") ? jsonResponse({ purchaseState: 0 }) : url.includes("/tokens/pending") ? jsonResponse({ purchaseState: 2 }) : jsonResponse({}, 400));
     }) as typeof fetch;
     const v = new AndroidPublisherVerifier("com.isles.game", sa, fetcher);
     expect(await v.verify("good", "iom_pearls_650")).toEqual({ ok: true, pearls: 650 });
@@ -48,7 +48,7 @@ describe("AdMobSsvVerifier", () => {
   it("accepts a correctly signed callback and rejects tampering", async () => {
     const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
     const pem = publicKey.export({ type: "spki", format: "pem" }).toString();
-    const fetcher = (async () => jsonResponse({ keys: [{ keyId: 1234, pem, base64: "" }] })) as unknown as typeof fetch;
+    const fetcher = (() => Promise.resolve(jsonResponse({ keys: [{ keyId: 1234, pem, base64: "" }] }))) as unknown as typeof fetch;
     const content = "ad_network=5450213213286189855&ad_unit=1234567890&custom_data=boost.haul%7Creq-1&reward_amount=1&reward_item=Boost&timestamp=1700000000000&transaction_id=abc&user_id=00000000-0000-0000-0000-000000000001";
     const signer = createSign("SHA256");
     signer.update(content);

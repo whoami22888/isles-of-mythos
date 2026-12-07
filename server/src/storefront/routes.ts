@@ -45,7 +45,7 @@ export function registerStorefrontRoutes(app: FastifyInstance, db: Pool, players
     if (players.get(userId)) { await players.reloadEconomy(userId); options.onEconomyChanged?.(userId); }
   };
 
-  app.get("/store/catalog", { schema: { tags: ["store"] }, config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async () => ({
+  app.get("/store/catalog", { schema: { tags: ["store"] }, config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, () => ({
     mode,
     products: PLAY_PRODUCTS.map(({ productId, name, kind, audListPrice, pearls, cosmetics, premiumPass, gold }) => ({ productId, name, kind, audListPrice, pearls, cosmetics, premiumPass: !!premiumPass, gold: gold ?? 0 })),
     ...catalogView(),
