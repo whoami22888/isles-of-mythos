@@ -15,7 +15,7 @@ export interface Cosmetic {
   /** RGB tint the client applies to the base model (0..1). */
   tint: [number, number, number];
   /** Not sold for pearls: only from the pass or a pack. */
-  exclusive?: "pass_free" | "pass_premium" | "starter_pack";
+  exclusive?: "pass_free" | "pass_premium" | "starter_pack" | "login_calendar";
 }
 
 export const COSMETICS: readonly Cosmetic[] = [
@@ -28,6 +28,7 @@ export const COSMETICS: readonly Cosmetic[] = [
   { id: "sail.crimson", slot: "sail", name: "Crimson Sails", pearls: 200, tint: [0.7, 0.14, 0.14] },
   { id: "sail.midnight", slot: "sail", name: "Midnight Sails", pearls: 200, tint: [0.12, 0.14, 0.28] },
   { id: "sail.sunburst", slot: "sail", name: "Sunburst Sails", pearls: 0, tint: [0.96, 0.7, 0.2], exclusive: "pass_free" },
+  { id: "sail.tidewatch", slot: "sail", name: "Tidewatch Sails", pearls: 0, tint: [0.22, 0.56, 0.62], exclusive: "login_calendar" },
   { id: "skin.tidepuck.reef", slot: "companion_skin", name: "Reef Tide-Puck", pearls: 0, tint: [1, 1, 1] },
   { id: "skin.tidepuck.coral", slot: "companion_skin", name: "Coral Tide-Puck", pearls: 250, tint: [1, 0.55, 0.5] },
   { id: "skin.tidepuck.abyss", slot: "companion_skin", name: "Abyss Tide-Puck", pearls: 400, tint: [0.3, 0.3, 0.62] },

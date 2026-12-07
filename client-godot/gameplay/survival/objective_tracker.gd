@@ -13,6 +13,7 @@ const CHAPTERS := {1: "CHAPTER 1 · WASHED ASHORE", 2: "CHAPTER 2 · THE STRANGE
 const STEPS := [
 	{"id": "wreck", "chapter": 1, "text": "Search the wreckage"},
 	{"id": "feed", "chapter": 1, "text": "Feed the injured creature"},
+	{"id": "crystal", "chapter": 1, "text": "Open the UTC chest in the wreck"},
 	{"id": "wood", "chapter": 1, "text": "Gather wood", "item": "wood", "need": 3},
 	{"id": "stone", "chapter": 1, "text": "Gather stone", "item": "stone", "need": 2},
 	{"id": "campfire", "chapter": 1, "text": "Build a campfire"},
@@ -33,6 +34,7 @@ var hud: SurvivalHud
 var companion: TidePuck
 var camp: CampBuilder
 var silas: SilasCamp
+var crystal: CrystalChoice
 var index := 0
 var _audio: AudioStreamPlayer
 
@@ -42,6 +44,14 @@ func _ready() -> void:
 	_audio.volume_db = -8.0
 	_audio.pitch_scale = 1.6
 	add_child(_audio)
+
+## Steps back to an uncompleted step (e.g. a crystal choice the server never
+## confirmed) so later progress cannot run ahead of it.
+func rewind_to(id: String) -> void:
+	for i in STEPS.size():
+		if STEPS[i]["id"] == id:
+			index = mini(index, i)
+			return
 
 func current() -> Dictionary:
 	return STEPS[index] if index < STEPS.size() else {}
@@ -62,11 +72,19 @@ func _done(step: Dictionary) -> bool:
 			return silas != null and silas.stage >= SilasCamp.Stage.TALKED
 		"deliver":
 			return silas != null and silas.stage >= SilasCamp.Stage.DELIVERED
+		"crystal":
+			return crystal == null or crystal.is_chosen()
 		"hook":
 			return false
 	if step.has("item"):
-		return hud.count(step["item"]) >= int(step["need"])
+		return hud.count(step["item"]) >= need_for(step)
 	return false
+
+## Gather target; raft timber follows Silas's price (changed by the crystal choice).
+func need_for(step: Dictionary) -> int:
+	if silas != null and step.get("id") in ["raft_wood", "raft_fibre"]:
+		return int(silas.raft_cost.get(step["item"], step["need"]))
+	return int(step.get("need", 0))
 
 ## Gathering steps are moot once a later build exists (resources were spent,
 ## or the camp came from a save/pose), so the tracker never asks for 0/3 wood
@@ -82,7 +100,8 @@ func _process(_delta: float) -> void:
 	if hud == null:
 		return
 	# Steps can complete out of order (e.g. wood gathered before the bond).
-	while index < STEPS.size() and (_done(STEPS[index]) or _later_built(index)):
+	# Story choices are never skipped by later builds.
+	while index < STEPS.size() and (_done(STEPS[index]) or (STEPS[index]["id"] != "crystal" and _later_built(index))):
 		completed.emit(STEPS[index]["id"])
 		index += 1
 		if _audio and index > 0:
@@ -93,7 +112,7 @@ func _process(_delta: float) -> void:
 		return
 	var text: String = step["text"]
 	if step.has("item"):
-		text += "  %d/%d" % [mini(hud.count(step["item"]), int(step["need"])), int(step["need"])]
+		text += "  %d/%d" % [mini(hud.count(step["item"]), need_for(step)), need_for(step)]
 	hud.objective = text
 	var chapter: int = step["chapter"]
 	hud.objective_chapter = CHAPTERS.get(chapter, CHAPTERS[2])

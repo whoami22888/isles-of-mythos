@@ -41,6 +41,8 @@ var work_target: HarvestNode
 var carried := 0
 var carried_item := "wood"
 var hauls_delivered := 0
+## Work-speed multiplier (a kept binding crystal makes Tide-Puck work faster).
+var work_speed := 1.0
 ## Offline boost hook (e.g. the haul_double boost); live hauls are server-side.
 var haul_multiplier: Callable
 var _model: Node3D
@@ -214,7 +216,7 @@ func _bite(node: HarvestNode, delta: float, credit_self: bool) -> void:
 	_face(node.global_position, delta)
 	_bite_clock += delta
 	_play("Bite_Front", 0.1)
-	if _bite_clock < BITE_SECONDS:
+	if _bite_clock < BITE_SECONDS / maxf(0.1, work_speed):
 		return
 	_bite_clock = 0.0
 	if not node.hit(BITE_POWER, global_position):

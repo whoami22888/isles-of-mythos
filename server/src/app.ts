@@ -16,6 +16,8 @@ import { registerDailyObjectiveRoutes } from "./daily-objectives.js";
 import { registerCitadelRoutes } from "./citadel.js";
 import { registerMythosCompanionRoutes } from "./mythos-companion.js";
 import { registerStorefrontRoutes } from "./storefront/routes.js";
+import { registerRetentionRoutes } from "./retention/retention.js";
+import { PASS_XP } from "./storefront/catalog.js";
 import { registerExpeditionRoutes } from "./expeditions.js";
 import { registerGuildObjectiveRoutes } from "./guild-objectives.js";
 import { registerNpcCrewRoutes } from "./economy/npc_crew_store.js";
@@ -933,10 +935,15 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     if (!player) return;
     for (const socket of userSockets.get(userId) ?? []) send(socket, { type: "player_state", state: serializePlayerState(player) });
   };
-  registerDailyObjectiveRoutes(app, db, players, pushPlayerState);
+  const storefrontRef: { current?: import("./storefront/store.js").Storefront } = {};
+  // Daily quests also feed the Isles Pass (idempotent per objective per day).
+  registerDailyObjectiveRoutes(app, db, players, pushPlayerState, (userId, objectiveId, day, tx) =>
+    storefrontRef.current?.addPassXp(userId, `daily:${day}:${objectiveId}`, PASS_XP.dailyObjective, tx).then(() => undefined));
   registerCitadelRoutes(app, db, players, bases, pushPlayerState);
   registerMythosCompanionRoutes(app, db, players, pushPlayerState);
-  registerStorefrontRoutes(app, db, players, adminStore, { onEconomyChanged: pushPlayerState });
+  const storefront = registerStorefrontRoutes(app, db, players, adminStore, { onEconomyChanged: pushPlayerState });
+  storefrontRef.current = storefront;
+  registerRetentionRoutes(app, db, players, storefront, pushPlayerState);
   registerExpeditionRoutes(app, db, players, pushPlayerState);
   registerGuildObjectiveRoutes(app, db, players, pushPlayerState);
 

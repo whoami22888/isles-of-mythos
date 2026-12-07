@@ -67,7 +67,7 @@ export async function grantBoost(tx: Tx, userId: string, boost: BoostId): Promis
   return rows[0].expires_at.toISOString();
 }
 
-async function applyReward(tx: Tx, userId: string, reward: PassReward, source: string): Promise<void> {
+export async function grantRewardInTx(tx: Tx, userId: string, reward: PassReward, source: string): Promise<void> {
   if (reward.gold) await grantGold(tx, userId, reward.gold, source);
   if (reward.pearls) await addPearls(tx, userId, reward.pearls);
   if (reward.cosmetic) await grantCosmetic(tx, userId, reward.cosmetic, source);
@@ -228,7 +228,7 @@ export class Storefront {
       const ins = await tx.query("INSERT INTO pass_claims(user_id,season_id,tier,track) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING", [userId, PASS_SEASON, tier, track]);
       if ((ins.rowCount ?? 0) === 0) throw new StoreError("ALREADY_CLAIMED", 409);
       const reward = track === "free" ? def.free : def.premium;
-      await applyReward(tx, userId, reward, `pass.${PASS_SEASON}.${tier}.${track}`);
+      await grantRewardInTx(tx, userId, reward, `pass.${PASS_SEASON}.${tier}.${track}`);
       return { tier, track, reward };
     });
   }

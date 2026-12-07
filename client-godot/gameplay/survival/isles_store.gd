@@ -24,6 +24,8 @@ const SLOTS := ["outfit", "sail", "companion_skin"]
 
 var catalog: Dictionary = {}
 var pearls := 0
+## Offline gold wallet (live gold lives on the server profile).
+var gold := 0
 var owned: Dictionary = {}
 var equipped: Dictionary = {}
 var one_time: Dictionary = {}
@@ -43,6 +45,7 @@ var play_prices: Dictionary = {}
 var _base_url := ""
 var _token := ""
 var _billing: Object = null
+var _granted_once: Dictionary = {}
 var _xp_sources: Dictionary = {}
 var _ads_day := ""
 
@@ -225,11 +228,12 @@ func claim_tier(tier: int, track: String) -> void:
 	var reward: Dictionary = def[track]
 	claimed["%d:%s" % [tier, track]] = true
 	pearls += int(reward.get("pearls", 0))
+	gold += int(reward.get("gold", 0))
 	if reward.has("cosmetic"):
 		owned[reward["cosmetic"]] = true
 	if reward.has("boost"):
 		_grant_boost_local(str(reward["boost"]))
-	# Offline gold is paid by the island's own wallet (see survival_island).
+	# Offline gold goes to the local wallet (live gold is paid by the server).
 	reward_granted.emit(reward)
 	notice.emit(reward_text(reward))
 	_save_and_emit()
@@ -276,6 +280,24 @@ func add_pass_xp(source_key: String, xp: int) -> int:
 		notice.emit("Isles Pass tier %d reached!" % pass_tier())
 	_save_and_emit()
 	return amount
+
+## Offline reward grant (login calendar, quests). Live rewards are paid by the server.
+## Offline reward. once = true pays a source a single time, even across sessions.
+func grant_local_reward(reward: Dictionary, source: String, once := false) -> bool:
+	if live:
+		return false
+	if once:
+		if _granted_once.has(source):
+			return false
+		_granted_once[source] = true
+	pearls += int(reward.get("pearls", 0))
+	if reward.has("cosmetic"):
+		owned[str(reward["cosmetic"])] = true
+	if reward.has("boost"):
+		_grant_boost_local(str(reward["boost"]))
+	gold += int(reward.get("gold", 0))
+	_save_and_emit()
+	return true
 
 func claimable_count() -> int:
 	var n := 0
@@ -432,6 +454,7 @@ func load_local() -> void:
 	if cfg.load(save_path) != OK:
 		return
 	pearls = int(cfg.get_value("store", "pearls", 0))
+	gold = int(cfg.get_value("store", "gold", 0))
 	for id in cfg.get_value("store", "owned", []):
 		owned[id] = true
 	var eq: Dictionary = cfg.get_value("store", "equipped", {})
@@ -444,6 +467,7 @@ func load_local() -> void:
 	for k in cfg.get_value("pass", "claimed", []):
 		claimed[k] = true
 	_xp_sources = cfg.get_value("pass", "sources", {})
+	_granted_once = cfg.get_value("store", "granted_once", {})
 	boosts = cfg.get_value("store", "boosts", {})
 	_ads_day = str(cfg.get_value("store", "ads_day", ""))
 	ads_today = int(cfg.get_value("store", "ads_today", 0))
@@ -456,6 +480,7 @@ func save_local() -> void:
 		return
 	var cfg := ConfigFile.new()
 	cfg.set_value("store", "pearls", pearls)
+	cfg.set_value("store", "gold", gold)
 	cfg.set_value("store", "owned", owned.keys())
 	cfg.set_value("store", "equipped", equipped)
 	cfg.set_value("store", "one_time", one_time.keys())
@@ -466,6 +491,7 @@ func save_local() -> void:
 	cfg.set_value("pass", "premium", premium)
 	cfg.set_value("pass", "claimed", claimed.keys())
 	cfg.set_value("pass", "sources", _xp_sources)
+	cfg.set_value("store", "granted_once", _granted_once)
 	cfg.save(save_path)
 
 func _save_and_emit() -> void:
@@ -511,6 +537,8 @@ func set_token(token: String) -> void:
 
 func _send_http(method: int, path: String, body: Variant, done: Callable, retried := false) -> void:
 	var http := HTTPRequest.new()
+	# A stalled server must not hold the request forever (it then reports code 0).
+	http.timeout = 15.0
 	add_child(http)
 	http.request_completed.connect(func(_result: int, code: int, _headers: PackedStringArray, raw: PackedByteArray) -> void:
 		var parsed = JSON.parse_string(raw.get_string_from_utf8()) if raw.size() > 0 else {}

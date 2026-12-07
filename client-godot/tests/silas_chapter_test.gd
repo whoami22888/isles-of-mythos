@@ -3,6 +3,9 @@ extends SceneTree
 ## the conversation (tap advances); raft supplies are spent offline, the raft
 ## completes, a privateer appears, and the tracker lands on the Chapter 3 hook.
 func _initialize() -> void:
+	# Fresh saves every run (the crystal choice and quests persist).
+	OS.set_environment("IOM_RETENTION_SAVE", "user://test_retention_%d.cfg" % Time.get_ticks_usec())
+	OS.set_environment("IOM_STORE_SAVE", "user://test_store_%d.cfg" % Time.get_ticks_usec())
 	var scene = (load("res://gameplay/survival/survival_island.tscn") as PackedScene).instantiate()
 	root.add_child(scene)
 	await create_timer(0.3).timeout
@@ -13,6 +16,8 @@ func _initialize() -> void:
 		failures.append("Silas hidden before the shelter")
 	scene.companion.interact()
 	scene.companion.interact()
+	# Mercy choice: Silas trusts the player and asks for 6 timber, not 8.
+	scene.crystal.choose("shatter")
 	hud.set_count("wood", 9)
 	hud.set_count("stone", 2)
 	hud.set_count("fibre", 2)
@@ -32,7 +37,8 @@ func _initialize() -> void:
 	if not hud.objective.begins_with("Talk to the stranger"):
 		failures.append("goal is talk (got '%s')" % hud.objective)
 	silas.interact()
-	for i in SilasCamp.TALK_BEATS.size():
+	# The choice adds Silas's reaction beat to the conversation.
+	for i in SilasCamp.TALK_BEATS.size() + 1:
 		silas.interact()
 	await create_timer(0.1).timeout
 	if silas.stage != SilasCamp.Stage.TALKED:
@@ -44,7 +50,11 @@ func _initialize() -> void:
 	silas.interact()
 	if hud.count("wood") != 2 or silas.stage != SilasCamp.Stage.TALKED:
 		failures.append("short supplies are not spent")
-	hud.set_count("wood", 8)
+	if silas.raft_cost.get("wood") != 6:
+		failures.append("shatter lowers the raft timber to 6 (got %s)" % silas.raft_cost.get("wood"))
+	if not hud.objective.ends_with("/6"):
+		failures.append("timber goal follows the choice (got '%s')" % hud.objective)
+	hud.set_count("wood", 6)
 	hud.set_count("fibre", 4)
 	await create_timer(0.1).timeout
 	if silas.interaction_label() != "GIVE":
@@ -58,7 +68,7 @@ func _initialize() -> void:
 		failures.append("no interaction after the delivery beats")
 	await create_timer(1.0).timeout
 	if silas.stage != SilasCamp.Stage.DELIVERED or hud.count("wood") != 0 or hud.count("fibre") != 0:
-		failures.append("delivery spends 8 wood + 4 fibre")
+		failures.append("delivery spends 6 wood + 4 fibre")
 	var logs := 0
 	for log in silas._raft_logs:
 		if log.visible:
