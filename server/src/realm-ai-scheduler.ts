@@ -23,6 +23,25 @@ export function parseRealmAiIntervalMs(raw: string | undefined): number {
   return Math.max(REALM_AI_MIN_INTERVAL_MS, value);
 }
 
+const STREAM_EOF_WAIT_MS = 2_000;
+
+/** Resolves once the stream has emitted 'end' or 'close' (or already has), or after timeoutMs; never rejects. */
+function streamEndedOrClosed(stream: (NodeJS.EventEmitter & { readableEnded?: boolean; destroyed?: boolean }) | undefined, timeoutMs: number): Promise<void> {
+  if (!stream || stream.readableEnded === true || stream.destroyed === true) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const done = (): void => {
+      clearTimeout(timer);
+      stream.removeListener("end", done);
+      stream.removeListener("close", done);
+      resolve();
+    };
+    const timer = setTimeout(done, timeoutMs);
+    timer.unref();
+    stream.once("end", done);
+    stream.once("close", done);
+  });
+}
+
 /**
  * Terminates a backend from a separate, short-lived connection (a pool of size 1 has no spare client).
  * The server closes the socket, which ends the client stream cleanly and rolls the transaction back.
@@ -74,7 +93,14 @@ export async function runRealmAiTickOnce(db: Pool, realms: Pick<RealmStore, "tic
   const onAbort = (): void => {
     if (aborted || commitSent) return;
     aborted = true;
-    killing = terminateBackend(db, (client as unknown as { processID?: number }).processID).then((ok) => { if (!ok) forceRelease(); });
+    const stream = (client as unknown as { connection?: { stream?: NodeJS.EventEmitter & { readableEnded?: boolean; destroyed?: boolean } } }).connection?.stream;
+    killing = terminateBackend(db, (client as unknown as { processID?: number }).processID).then(async (ok) => {
+      if (!ok) { forceRelease(); return; }
+      // The server has closed the socket. Releasing the client with an error destroys the socket, and if that
+      // happens before the client has read the server's EOF the stream never emits 'end', so pg's parser promise
+      // would never settle. Wait (bounded) for the EOF before the client is discarded.
+      await streamEndedOrClosed(stream, STREAM_EOF_WAIT_MS);
+    });
   };
   if (signal?.aborted) onAbort();
   else signal?.addEventListener("abort", onAbort, { once: true });
