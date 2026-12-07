@@ -115,6 +115,19 @@ func choose(choice: String, announce := true) -> void:
 		hud.subtitle(OPTIONS[choice]["line"], 4.5)
 	chosen.emit(choice)
 
+## Server-authoritative restore: replaces any local (offline) choice.
+func restore(choice: String) -> void:
+	if not OPTIONS.has(choice) or value == choice:
+		return
+	value = ""
+	choose(choice, false)
+
+## Clears an offline-only choice so a signed-in player makes it for real.
+func reset() -> void:
+	value = ""
+	if _jewel:
+		_jewel.visible = true
+
 func _burst() -> void:
 	var p := CPUParticles3D.new()
 	p.one_shot = true

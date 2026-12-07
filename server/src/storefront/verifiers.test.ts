@@ -9,6 +9,8 @@ describe("store mode", () => {
     expect(storeMode({ ENVIRONMENT: "test" })).toBe("fake");
     expect(storeMode({ ENVIRONMENT: "production" })).toBe("off");
     expect(storeMode({ ENVIRONMENT: "production", STORE_MODE: "fake" })).toBe("off");
+    expect(storeMode({ ENVIRONMENT: " Production ", NODE_ENV: "production" })).toBe("off");
+    expect(storeMode({ ENVIRONMENT: " production ", STORE_MODE: " fake " })).toBe("off");
     expect(storeMode({ ENVIRONMENT: "production", STORE_MODE: "play" })).toBe("off");
     expect(storeMode({ ENVIRONMENT: "production", STORE_MODE: "play", GOOGLE_PLAY_PACKAGE_NAME: "com.example", GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: "{}" })).toBe("play");
   });
@@ -58,5 +60,12 @@ describe("AdMobSsvVerifier", () => {
     expect(ok?.get("custom_data")).toBe("boost.haul|req-1");
     expect(await v.verify(`${content.replace("reward_amount=1", "reward_amount=9")}&signature=${sig}&key_id=1234`)).toBeNull();
     expect(await v.verify(`${content}&signature=${sig}&key_id=999`)).toBeNull();
+    // Unsigned fields after the signature are refused, and fields come only from the signed part.
+    const unsignedUser = "ad_network=5450213213286189855&reward_amount=1&transaction_id=abc";
+    const signer2 = createSign("SHA256");
+    signer2.update(unsignedUser);
+    const sig2 = signer2.sign(privateKey).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    expect((await v.verify(`${unsignedUser}&signature=${sig2}&key_id=1234`))?.get("user_id")).toBeNull();
+    expect(await v.verify(`${unsignedUser}&signature=${sig2}&key_id=1234&user_id=evil&custom_data=boost.haul%7Cforged-1`)).toBeNull();
   });
 });

@@ -43,6 +43,8 @@ var carried_item := "wood"
 var hauls_delivered := 0
 ## Work-speed multiplier (a kept binding crystal makes Tide-Puck work faster).
 var work_speed := 1.0
+## Offline boost hook (e.g. the haul_double boost); live hauls are server-side.
+var haul_multiplier: Callable
 var _model: Node3D
 var _anim: AnimationPlayer
 var _planks: Array[Node3D] = []
@@ -233,6 +235,8 @@ func _bite(node: HarvestNode, delta: float, credit_self: bool) -> void:
 
 func _deliver() -> void:
 	if carried > 0 and harvest != null:
+		if haul_multiplier.is_valid():
+			carried *= int(haul_multiplier.call())
 		harvest.credit_companion_haul(global_position, carried_item, carried)
 		hauls_delivered += 1
 		hud.toast("Tide-Puck hauled +%d %s" % [carried, carried_item.capitalize()])
