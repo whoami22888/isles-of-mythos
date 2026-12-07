@@ -96,8 +96,8 @@ func _initialize() -> void:
 	sail.enemy_hull = SailBattle.DAMAGE_TO_ENEMY
 	sail._impact(sail.enemy, sail.enemy.global_position, true)
 	await create_timer(3.4).timeout
-	if scene.chapter3 != 3 or not hud.objective.begins_with("Chapter 4"):
-		failures.append("sinking completes Chapter 3 (stage %d, '%s')" % [scene.chapter3, hud.objective])
+	if scene.chapter3 != 3 or not hud.objective.begins_with("Open the message in a bottle"):
+		failures.append("sinking completes Chapter 3 and opens Chapter 4 (stage %d, '%s')" % [scene.chapter3, hud.objective])
 	if scene.store.gold - gold_before != 300:
 		failures.append("victory pays 300 gold offline (got %d)" % (scene.store.gold - gold_before))
 	scene.end_sailing()
