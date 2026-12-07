@@ -6,6 +6,8 @@ extends Node
 ## local save so the loop also works without an account.
 
 ## The server's stored story choices (live sessions), after refresh().
+## A live choice write was refused for good; the server state is refetched.
+signal choice_failed(choice_id: String, value: String)
 signal choices_loaded(server_choices: Dictionary)
 signal changed
 signal notice(text: String)
@@ -27,6 +29,7 @@ var store: IslesStore
 var live := false
 var save_path := SAVE_PATH
 var request_sender: Callable
+var choice_retry_seconds := 1.0
 var days_claimed := 0
 var last_claim_day := ""
 var calendar_day := 1
@@ -123,8 +126,21 @@ func claimable_quests() -> int:
 func record_choice(choice_id: String, value: String) -> void:
 	choices[choice_id] = value
 	if live:
-		request_sender.call(HTTPClient.METHOD_POST, "/story/choice", {"choiceId": choice_id, "value": value}, func(_c: int, _b: Variant) -> void: pass)
+		_post_choice(choice_id, value, 0)
 	_save_and_emit()
+
+## Live choice write with retry: transient failures (no connection, 5xx) back
+## off and retry; a definitive refusal drops the local choice so the server's
+## state (fetched again) stays the truth.
+func _post_choice(choice_id: String, value: String, attempt: int) -> void:
+	request_sender.call(HTTPClient.METHOD_POST, "/story/choice", {"choiceId": choice_id, "value": value}, func(code: int, _b: Variant) -> void:
+		if code == 200:
+			return
+		if (code == 0 or code >= 500) and attempt < 4 and is_inside_tree():
+			get_tree().create_timer(choice_retry_seconds * pow(2.0, attempt)).timeout.connect(func() -> void: _post_choice(choice_id, value, attempt + 1))
+			return
+		choice_failed.emit(choice_id, value)
+		refresh())
 
 # --- Live ------------------------------------------------------------------
 
@@ -144,6 +160,7 @@ func refresh() -> void:
 		if code == 200 and body is Dictionary:
 			calendar_day = int(body.get("day", 1))
 			claimed_today = bool(body.get("claimedToday", false))
+			days_claimed = int(body.get("daysClaimed", days_claimed))
 			changed.emit())
 	request_sender.call(HTTPClient.METHOD_GET, "/daily-objectives", null, func(code: int, body: Variant) -> void:
 		if code == 200 and body is Dictionary:
@@ -231,12 +248,25 @@ func reward_text(reward: Variant) -> String:
 		parts.append(str(store.cosmetic(str(reward["cosmetic"])).get("name", reward["cosmetic"]) if store else reward["cosmetic"]))
 	return "  ·  ".join(parts)
 
-func _send_http(method: int, path: String, body: Variant, done: Callable) -> void:
+## Renews the access token: (done: Callable(ok: bool, token: String)). Set by the island.
+var token_refresher: Callable
+
+func _send_http(method: int, path: String, body: Variant, done: Callable, retried := false) -> void:
 	var http := HTTPRequest.new()
 	add_child(http)
 	http.request_completed.connect(func(_r: int, code: int, _h: PackedStringArray, raw: PackedByteArray) -> void:
 		var parsed = JSON.parse_string(raw.get_string_from_utf8()) if raw.size() > 0 else {}
 		http.queue_free()
+		if code == 401 and not retried and token_refresher.is_valid():
+			token_refresher.call(func(ok: bool, token: String) -> void:
+				if ok:
+					_token = token
+					_send_http(method, path, body, done, true)
+				else:
+					done.call(code, parsed if parsed != null else {}))
+			return
 		done.call(code, parsed if parsed != null else {}))
 	var headers := PackedStringArray(["Authorization: Bearer " + _token, "Content-Type: application/json"])
-	http.request(_base_url.trim_suffix("/") + path, headers, method, "" if body == null else JSON.stringify(body))
+	# Fastify rejects an empty JSON body (FST_ERR_CTP_EMPTY_JSON_BODY): body-less POSTs send {}.
+	var payload := "" if method == HTTPClient.METHOD_GET else ("{}" if body == null else JSON.stringify(body))
+	http.request(_base_url.trim_suffix("/") + path, headers, method, payload)

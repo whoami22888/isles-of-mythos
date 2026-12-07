@@ -256,6 +256,9 @@ func _prompt_login() -> void:
 	open_quests("calendar")
 
 func _on_retention_changed() -> void:
+	# Returning players (by the server's calendar history when live) get the chest once.
+	if retention.days_claimed > 0:
+		_prompt_login()
 	for b in hud.top_buttons:
 		if b["id"] == "quests":
 			b["badge"] = retention.can_claim_login() or retention.claimable_quests() > 0
@@ -700,7 +703,46 @@ func _start_session() -> void:
 	var base := IslesStore.http_base(_endpoint)
 	if not base.is_empty() and _client.has_method("_is_safe_authenticated_url") and _client.call("_is_safe_authenticated_url", _endpoint):
 		store.configure_live(base, _token)
+		retention.token_refresher = _refresh_access
 		retention.configure_live(base, _token)
+		store.token_refresher = _refresh_access
+
+## Single-flight access-token renewal for the HTTP clients (POST /auth/refresh;
+## the refresh token rotates). Callbacks get (ok, access_token).
+var _refresh_waiters: Array[Callable] = []
+var _refresh_http: HTTPRequest
+
+func _refresh_access(done: Callable) -> void:
+	_refresh_waiters.append(done)
+	if _refresh_waiters.size() > 1:
+		return
+	var base := IslesStore.http_base(_endpoint)
+	if base.is_empty() or _refresh.is_empty():
+		_finish_refresh(false)
+		return
+	if _refresh_http == null:
+		_refresh_http = HTTPRequest.new()
+		_refresh_http.timeout = 15.0
+		_refresh_http.max_redirects = 0
+		add_child(_refresh_http)
+		_refresh_http.request_completed.connect(func(result: int, code: int, _h: PackedStringArray, raw: PackedByteArray) -> void:
+			var decoded = JSON.parse_string(raw.get_string_from_utf8())
+			var ok := result == HTTPRequest.RESULT_SUCCESS and code >= 200 and code < 300 and decoded is Dictionary \
+				and decoded.get("accessToken") is String and decoded.get("refreshToken") is String \
+				and not str(decoded["accessToken"]).is_empty() and not str(decoded["refreshToken"]).is_empty()
+			if ok:
+				_token = decoded["accessToken"]
+				_refresh = decoded["refreshToken"]
+			_finish_refresh(ok))
+	var err := _refresh_http.request(base + "/auth/refresh", PackedStringArray(["Content-Type: application/json", "Accept: application/json"]), HTTPClient.METHOD_POST, JSON.stringify({"refreshToken": _refresh}))
+	if err != OK:
+		_finish_refresh(false)
+
+func _finish_refresh(ok: bool) -> void:
+	var waiters := _refresh_waiters.duplicate()
+	_refresh_waiters.clear()
+	for w in waiters:
+		w.call(ok, _token)
 
 func _on_player_state(state: Dictionary) -> void:
 	harvest.apply_server_inventory(state.get("inventory"))
