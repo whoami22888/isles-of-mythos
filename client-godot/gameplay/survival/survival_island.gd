@@ -32,6 +32,9 @@ var canopy: CanopyFader
 var companion: TidePuck
 var camp: CampBuilder
 var objectives: ObjectiveTracker
+var silas_camp: SilasCamp
+## Chapter 2: Silas's camp on the inland plateau (bay-local).
+const SILAS_LOCAL := Vector3(20.0, 0.0, 19.0)
 var _wreck_hint_done := false
 const WRECK_LOCAL := Vector3(-2.6, 0.0, 1.2)
 ## Sun-bleached deck boards (the Kenney atlas wood is toy-orange).
@@ -101,12 +104,26 @@ func _ready() -> void:
 	camp.height_at = func(x: float, z: float) -> float: return bay.terrain_height_at(x, z)
 	add_child(camp)
 	hud.build_pressed.connect(func() -> void: camp.try_build())
+	silas_camp = SilasCamp.new()
+	silas_camp.name = "SilasCamp"
+	silas_camp.island = self
+	silas_camp.player = player
+	silas_camp.hud = hud
+	silas_camp.camp = camp
+	silas_camp.height_at = camp.height_at
+	add_child(silas_camp)
+	silas_camp.build(_height_local(SILAS_LOCAL))
+	harvest.interactables.append(silas_camp)
 	objectives = ObjectiveTracker.new()
 	objectives.name = "Objectives"
 	objectives.hud = hud
 	objectives.companion = companion
 	objectives.camp = camp
+	objectives.silas = silas_camp
 	add_child(objectives)
+	objectives.completed.connect(func(id: String) -> void:
+		if id == "lean_to":
+			silas_camp.reveal())
 	_refresh_obstacles()
 	if not _token.is_empty():
 		_start_session()
@@ -362,6 +379,8 @@ func _start_session() -> void:
 		companion.autonomous_work = false
 	if camp:
 		camp.live = true
+	if silas_camp:
+		silas_camp.live = true
 	hud.show_camp = true
 	# Authored nodes become scenery; only server resources are harvestable.
 	for node in get_tree().get_nodes_in_group("harvest_node"):
@@ -478,6 +497,51 @@ func capture_pose(pose: String) -> void:
 			camp.place("lean_to", spot, PI * 0.1, false)
 			camp.place("campfire", _height_local(Vector3(-0.4, 0, 2.6)), 0.0, false)
 			_place_facing(Vector3(0.6, 0, 1.4), spot + Vector3(0, 0.8, 0), -0.1, false)
+		"smoke_view", "silas_meet", "silas_fp", "privateer", "raft_build":
+			_wreck_hint_done = true
+			companion.state = TidePuck.State.FOLLOW
+			for plank in companion._planks:
+				plank.visible = false
+			camp.place("campfire", _height_local(Vector3(-0.4, 0, 2.6)), 0.0, false)
+			camp.place("lean_to", _height_local(Vector3(-1.4, 0, 4.4)), PI * 0.1, false)
+			silas_camp.reveal()
+			var silas_at := silas_camp.silas.global_position
+			match pose:
+				"smoke_view":
+					_place_facing(Vector3(12.0, 0, 3.0), silas_at + Vector3(0, 6.0, 0), 0.2, false)
+					hud.subtitle("Smoke inland. Someone's made camp.\nUTC privateers? Or someone worth trusting?", 6.0)
+				"silas_meet":
+					_place_facing(SILAS_LOCAL + Vector3(1.2, 0, -3.6), silas_at + Vector3(0, 1.0, 0), -0.12, false)
+					silas_camp._set_stage(SilasCamp.Stage.FOUND)
+					companion.global_position = player.global_position + Vector3(0.9, 0, 0.4)
+					companion.global_position.y = bay.terrain_height_at(companion.global_position.x, companion.global_position.z)
+					companion.set_process(false)
+					silas_camp.silas.rotation.y = atan2(player.global_position.x - silas_at.x, player.global_position.z - silas_at.z)
+					silas_camp.set_process(false)
+					hud.subtitle(SilasCamp.TALK_BEATS[2], 6.0)
+				"silas_fp":
+					_place_facing(SILAS_LOCAL + Vector3(1.6, 0, -0.8), silas_at + Vector3(0, 1.45, 0), 0.0, true)
+					silas_camp._set_stage(SilasCamp.Stage.FOUND)
+					silas_camp.silas.rotation.y = atan2(player.global_position.x - silas_at.x, player.global_position.z - silas_at.z)
+					silas_camp.set_process(false)
+					silas_camp._play("Wave")
+					hud.subtitle(SilasCamp.TALK_BEATS[1], 6.0)
+				"raft_build":
+					silas_camp._set_stage(SilasCamp.Stage.TALKED)
+					silas_camp.set_process(false)
+					var raft_at := silas_camp.raft.global_position
+					_place_facing(SILAS_LOCAL + Vector3(5.6, 0, -0.6), raft_at, -0.4, true)
+					hud.set_count("wood", 8)
+					hud.set_count("fibre", 4)
+					silas_camp.interact()
+				"privateer":
+					silas_camp._set_stage(SilasCamp.Stage.DELIVERED)
+					silas_camp._finish_raft()
+					silas_camp._spawn_privateer()
+					silas_camp.set_process(false)
+					var ship := silas_camp.privateer.global_position
+					_place_facing(SILAS_LOCAL + Vector3(4.0, 0, 1.2), ship + Vector3(0, 3.0, 0), -0.02, true)
+					hud.subtitle(SilasCamp.DELIVER_BEATS[1], 6.0)
 		"companion_work":
 			var palm := _nearest_node(_height_local(Vector3(3.4, 0, 5.4)))
 			if palm:

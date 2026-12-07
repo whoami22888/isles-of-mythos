@@ -115,8 +115,19 @@ Byte-identical copies of files already admitted on `feat/opening-sequence` (`ass
 | `kenney_survival/campfire-pit.glb` | `a78ce38de408456649146077e1917d70bb39f7c87c3c7370276d809d2409b0ab` | Kenney Survival Kit (same archive as above), `GLB format/campfire-pit.glb` |
 | `kenney_survival/tent-canvas.glb` | `efc4bca46a22e4cc4fe391aeafba161c24bc39bfa75e192c57eaacaf686f9717` | same kit, `GLB format/tent-canvas.glb` |
 | `kenney_survival/bedroll.glb` | `2ad9baa2d800845195c7c92bd8423b0d99519530dee0afd3bd0ac4b2e255d728` | same kit, `GLB format/bedroll.glb` |
+| `kenney_survival/tree-log.glb` | `bd358e55e63a75bd54bea1e4b40ed362baa937ce8e503f2aa2370a5a1d9da11c` | same kit, `GLB format/tree-log.glb` (Silas's raft logs) |
+| `kenney_survival/tent-canvas-half.glb` | `f6e12c0de280a9d5e93e27652a3e80ea620374865a6053dbe6fd5fb7eaca9d93` | same kit, `GLB format/tent-canvas-half.glb` (Silas's camp) |
+| `kenney_survival/box-open.glb` | `2169e2291052ef9c378af4d6736df3fcff4ebca8fc39cbcdb4b7ad6accdff568` | same kit, `GLB format/box-open.glb` |
+| `kenney_survival/campfire-fishing-stand.glb` | `7bb233454f69921f0eecfd8b5122eb19f0aae0d3740daa58075deab8cde461de` | same kit, `GLB format/campfire-fishing-stand.glb` |
+| `kenney_survival/fish-large.glb` | `c8fc10fdf493cc21751bd5846ea5639268ecc064a82f3a050ee915fdbe2c45e3` | same kit, `GLB format/fish-large.glb` |
 | `kenney_survival/Textures/colormap_weathered.png` | `313736842f2a84ee03210659cb9b02b251722b9db88797168efd011c72eeb4f4` | Derived from the kit's `colormap.png` (desaturated 0.4, brightness 0.78, 25 % blend to #78685A) so camp pieces match the art direction |
 | `fx/flame_02.png` | `6e14d257fc5623e9dd50e2d7ca0b832e17ce9582e17ed53bffa236860c09b10d` | Kenney Particle Pack, `PNG/flame_02.png`, re-saved RGB (byte-identical to the copy admitted on `feat/opening-sequence`) |
 | `fx/smoke_01.png` | `432fa66ed0083e0ce8e890bb7305aed66f8874750b47bcb26d8661b56e69e665` | Kenney Particle Pack, `PNG/smoke_01.png`, luminance in alpha (same as above) |
 | `fx/License.txt` | `dabd7cc9f78caf9dd0e0c2dbf27eca9c22383bed5bf035bc26341a246b748cc6` | Kenney Particle Pack licence (CC0) |
 | `audio/campfire_crackle.ogg` | `f922929805bc6afdf0a35727fa3998033db544c1b6f62ed3aeab94341ed6ddeb` | AntumDeluge, "Fire Crackling" (OpenGameArt), `fire-1_0.ogg`, CC0-1.0 |
+
+
+## Chapter 2 (Silas) asset use
+- Silas: `quaternius_umc/Farmer.glb` (CC0, already listed above), clips Idle_Neutral / Wave / Interact.
+- UTC privateer: `quaternius_pirate/Ship_Large.glb` (CC0, already listed) with darkened materials.
+- Fo's IOM-HQ-003 suggestions checked on 7 Dec 2026: quaternius.com pages for Universal Base Characters, Universal Animation Library and Cute Animated Monsters each state "Free to use in personal, educational and commercial projects. (CC0 License)" and link CC0 1.0. They are not downloaded yet (itch.io / Drive distribution); nothing from them is in the build. Kenney Pirate Kit page refused the box fetch (HTTP 403), so it is unverified and unused.

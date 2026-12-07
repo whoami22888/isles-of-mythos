@@ -22,7 +22,10 @@ func run() -> void:
 	if pose.begins_with("harvest"):
 		scene.harvest.auto_work = false
 	scene.capture_pose(base_pose)
-	for _i in 10:
+	# IOM_SURVIVAL_SETTLE=<frames> lets particles (smoke columns) build up.
+	var settle_env := OS.get_environment("IOM_SURVIVAL_SETTLE")
+	var settle_frames := 10 if settle_env.is_empty() else maxi(1, int(settle_env))
+	for _i in settle_frames:
 		await process_frame
 		await RenderingServer.frame_post_draw
 	if pose.begins_with("harvest"):
@@ -36,6 +39,15 @@ func run() -> void:
 		for _i in settle:
 			await process_frame
 			await RenderingServer.frame_post_draw
+	# IOM_SURVIVAL_SEQ=<count>:<every> saves a motion sequence path_0..n.png.
+	var seq := OS.get_environment("IOM_SURVIVAL_SEQ")
+	if not seq.is_empty():
+		var parts := seq.split(":")
+		for k in int(parts[0]):
+			for _f in int(parts[1]):
+				await process_frame
+				await RenderingServer.frame_post_draw
+			root.get_viewport().get_texture().get_image().save_png(output.trim_suffix(".png") + "_%d.png" % k)
 	var image: Image = root.get_viewport().get_texture().get_image()
 	if image == null or image.is_empty():
 		push_error("Survival capture produced an empty image")

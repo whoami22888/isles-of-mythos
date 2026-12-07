@@ -85,9 +85,28 @@ hauls is the reason to catch more. Isles: Tide-Puck assists, works when the play
 - The companion as worker (Palmon hook), action-triggered subtitles, a cliffhanger, hit-stop juice, and one
   art direction: all in PRs #356–#359.
 
+## 8b. HQ research added (IOM-HQ-004, Jim, public sources cited in the HQ doc)
+- An always-visible next goal is near-universal: a persistent quest bar, a "Go" auto-navigate button and map
+  markers. Palmon instead uses three parallel loops with red-dot prompts. Isles keeps the single tracker and
+  adds a world cue (the smoke column) for travel goals.
+- Day-7 kit: a 7-day login calendar (Whiteout: a Mythic hero; Sea of Conquest: a premium reward), daily
+  missions, and a free daily pull. Palmon and LDoE use events and timed chests instead. For Isles this is
+  server-side work, not built yet.
+- Story openings: long unskippable cutscenes draw complaints, and short hands-on openings rate best. Isles
+  uses a 60–70 s intro followed by action-triggered subtitles, with NPC talk you can tap through (Silas).
+- Complaints common to all five games: pay-to-win, long timers, misleading ads and grind. Design against
+  these (see section 4).
+
+## 8c. Chapter 2 applied
+- Smoke column as a diegetic waypoint, visible above the cliffs from the beach.
+- Silas: tap-to-advance talk and a raft fetch-quest with live counters.
+- Privateer sail cliffhanger: a session-end question.
+- Renders: `v30-smoke_view`, `v27-silas_meet`, `v28-silas_fp`, `v30fp-privateer`.
+
 ## 9. Next (not done)
 - First meaningful choice at the wreck.
 - Offline "while you were away" haul (server route needed).
-- Chapter 2 with Silas.
+- Chapter 3 (outline tasked to Gemini as IOM-HQ-006).
+- A "Go" auto-path button on the tracker.
 - Login calendar.
 - Instrumentation: first choice, first reward, second same-day session, D1/D7/D30.

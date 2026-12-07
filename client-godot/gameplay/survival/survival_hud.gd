@@ -36,6 +36,7 @@ var show_build := false
 ## Current chapter goal (ObjectiveTracker) and chapter progress 0..1.
 var objective := ""
 var objective_progress := 0.0
+var objective_chapter := "CHAPTER 1 · WASHED ASHORE"
 var build_enabled := false
 var build_value := "BUILD"
 var build_caption := ""
@@ -252,7 +253,7 @@ func _draw() -> void:
 		var box := Rect2(18, 64, 430, 56)
 		draw_rect(box, Color(0.06, 0.05, 0.04, 0.66))
 		draw_rect(Rect2(box.position.x, box.position.y, 5, box.size.y), Color("#ffd166"))
-		draw_string(_font, Vector2(34, 84), "CHAPTER 1 · WASHED ASHORE", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 0.85, 0.55, 0.9))
+		draw_string(_font, Vector2(34, 84), objective_chapter, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 0.85, 0.55, 0.9))
 		draw_string_outline(_font, Vector2(34, 108), objective, HORIZONTAL_ALIGNMENT_LEFT, 400, 19, 4, Color(0, 0, 0, 0.6))
 		draw_string(_font, Vector2(34, 108), objective, HORIZONTAL_ALIGNMENT_LEFT, 400, 19, Color.WHITE)
 		draw_rect(Rect2(box.position.x + 5, box.end.y - 3, (box.size.x - 5) * objective_progress, 3), Color("#ffd166"))

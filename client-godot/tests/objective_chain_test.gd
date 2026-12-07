@@ -25,8 +25,10 @@ func _initialize() -> void:
 	await create_timer(0.2).timeout
 	scene.camp.try_build()
 	await create_timer(0.2).timeout
-	if not hud.objective.begins_with("Chapter 2"):
-		failures.append("ends on the Chapter 2 hook (got '%s')" % hud.objective)
+	if not hud.objective.begins_with("Follow the smoke inland") or not hud.objective_chapter.begins_with("CHAPTER 2"):
+		failures.append("Chapter 1 ends on the smoke hook (got '%s' / %s)" % [hud.objective, hud.objective_chapter])
+	if not scene.silas_camp.visible:
+		failures.append("Silas's camp is revealed after the shelter")
 	if seen.size() != 8:
 		failures.append("8 steps completed (got %s)" % [seen])
 	# A camp that already exists (save/pose) must not leave a stale gather goal.
@@ -44,8 +46,8 @@ func _initialize() -> void:
 	scene2.hud.set_count("stone", 0)
 	scene2.hud.set_count("fibre", 0)
 	await create_timer(0.2).timeout
-	if not scene2.hud.objective.begins_with("Chapter 2"):
-		failures.append("built camp with spent resources -> Chapter 2 (got '%s')" % scene2.hud.objective)
+	if not scene2.hud.objective.begins_with("Follow the smoke"):
+		failures.append("built camp with spent resources -> smoke goal (got '%s')" % scene2.hud.objective)
 	if failures.is_empty():
 		print("OBJECTIVE_CHAIN_TEST PASS ", seen)
 		quit(0)
