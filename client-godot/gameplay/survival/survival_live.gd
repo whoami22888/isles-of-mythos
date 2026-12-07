@@ -129,6 +129,9 @@ var token_refresher: Callable
 
 func _send_http(method: int, path: String, body: Variant, done: Callable, retried := false) -> void:
 	var http := HTTPRequest.new()
+	# Finite timeout: a stalled request would otherwise hold the serial queue
+	# forever; a timeout reports code 0 and takes the normal retry path.
+	http.timeout = 15.0
 	add_child(http)
 	http.request_completed.connect(func(_r: int, code: int, _h: PackedStringArray, raw: PackedByteArray) -> void:
 		var parsed = JSON.parse_string(raw.get_string_from_utf8()) if raw.size() > 0 else {}
