@@ -1361,6 +1361,72 @@
         "generated/bounded_lods/island_tree_02.glb"
       ],
       "generation_note": "Blender 4.3.2 14,000-triangle far-scatter LOD2 from admitted bounded mesh; preserves three authored material regions and UVs; recipe scripts/blender/build_island_tree_lods.py"
+    },
+    {
+      "id": "polyhaven-coast_sand_01-diff-1k",
+      "path": "polyhaven/coast_sand_01/coast_sand_01_diff_1k.jpg",
+      "sha256": "58af2e40100f7f405703a86d593af64379f822c4786850def23ecfc921450d54",
+      "source_url": "https://polyhaven.com/a/coast_sand_01",
+      "download_url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/coast_sand_01/coast_sand_01_diff_1k.jpg",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "attribution": "Poly Haven",
+      "upstream_md5": "a1e243fc8635806381505c7dc44b192a"
+    },
+    {
+      "id": "polyhaven-coast_sand_01-nor_gl-1k",
+      "path": "polyhaven/coast_sand_01/coast_sand_01_nor_gl_1k.jpg",
+      "sha256": "fe4d045aec99e71e80f682fcf0ad958d2dff1fe614b73178b304d1bac047b54a",
+      "source_url": "https://polyhaven.com/a/coast_sand_01",
+      "download_url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/coast_sand_01/coast_sand_01_nor_gl_1k.jpg",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "attribution": "Poly Haven",
+      "upstream_md5": "38bbe6863249a3d20d8417c9db207780"
+    },
+    {
+      "id": "polyhaven-sparse_grass-diff-1k",
+      "path": "polyhaven/sparse_grass/sparse_grass_diff_1k.jpg",
+      "sha256": "ae94f2b34597b9108eefd88217f55eccaec6d6b382e858a478ee92df90e66617",
+      "source_url": "https://polyhaven.com/a/sparse_grass",
+      "download_url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/sparse_grass/sparse_grass_diff_1k.jpg",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "attribution": "Poly Haven",
+      "upstream_md5": "5d0aba796e1b5882555161c16b10ee9d"
+    },
+    {
+      "id": "polyhaven-sparse_grass-nor_gl-1k",
+      "path": "polyhaven/sparse_grass/sparse_grass_nor_gl_1k.jpg",
+      "sha256": "1c840a24807346ddaaf94a5057aee4078fcec3a4cd84bfe45da7d3b480ef460b",
+      "source_url": "https://polyhaven.com/a/sparse_grass",
+      "download_url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/sparse_grass/sparse_grass_nor_gl_1k.jpg",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "attribution": "Poly Haven",
+      "upstream_md5": "3307e6ce47413c6b4e85885d4b8ae932"
+    },
+    {
+      "id": "polyhaven-rocky_terrain_02-diff-1k",
+      "path": "polyhaven/rocky_terrain_02/rocky_terrain_02_diff_1k.jpg",
+      "sha256": "d570c10b1d5302f4fde9e0e94f4cbab0d5e112fc3fe2b3b91c38a98bd3ddaf4b",
+      "source_url": "https://polyhaven.com/a/rocky_terrain_02",
+      "download_url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rocky_terrain_02/rocky_terrain_02_diff_1k.jpg",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "attribution": "Poly Haven",
+      "upstream_md5": "cf604d3868398a6a996cb5ba330dd3ab"
+    },
+    {
+      "id": "polyhaven-rocky_terrain_02-nor_gl-1k",
+      "path": "polyhaven/rocky_terrain_02/rocky_terrain_02_nor_gl_1k.jpg",
+      "sha256": "f4f9d9671c660f4e509e96d5da3091887dfd557e1353e313fa2d1dc789499ffd",
+      "source_url": "https://polyhaven.com/a/rocky_terrain_02",
+      "download_url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rocky_terrain_02/rocky_terrain_02_nor_gl_1k.jpg",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "attribution": "Poly Haven",
+      "upstream_md5": "c1636176f0fa8eb9b924ebdecd47ddfd"
     }
   ]
 }
