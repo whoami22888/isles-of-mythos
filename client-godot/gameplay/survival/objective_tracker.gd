@@ -3,27 +3,36 @@ extends Node
 ## Chapter 1 "Washed Ashore" goal chain. Top mobile survival games always show
 ## exactly one next goal with live progress (Palmon, Whiteout Survival, LDoE);
 ## this drives the first 10 minutes: wreck -> bond -> gather -> fire ->
-## shelter -> the smoke inland (Act 2 hook). Reads state only; never grants
+## shelter, then Chapter 2: smoke inland -> Silas -> raft -> privateer hook. Reads state only; never grants
 ## items, so it is safe in live sessions.
 
 signal completed(step_id: String)
 
 const CHIME := "res://assets/rebuild/audio/impactSoft_medium_001.ogg"
+const CHAPTERS := {1: "CHAPTER 1 · WASHED ASHORE", 2: "CHAPTER 2 · THE STRANGER'S FIRE"}
 const STEPS := [
-	{"id": "wreck", "text": "Search the wreckage"},
-	{"id": "feed", "text": "Feed the injured creature"},
-	{"id": "wood", "text": "Gather wood", "item": "wood", "need": 3},
-	{"id": "stone", "text": "Gather stone", "item": "stone", "need": 2},
-	{"id": "campfire", "text": "Build a campfire"},
-	{"id": "fibre", "text": "Gather fibre", "item": "fibre", "need": 2},
-	{"id": "wood2", "text": "Gather wood for a shelter", "item": "wood", "need": 6},
-	{"id": "lean_to", "text": "Build a shelter"},
-	{"id": "smoke", "text": "Chapter 2: follow the smoke inland"},
+	{"id": "wreck", "chapter": 1, "text": "Search the wreckage"},
+	{"id": "feed", "chapter": 1, "text": "Feed the injured creature"},
+	{"id": "wood", "chapter": 1, "text": "Gather wood", "item": "wood", "need": 3},
+	{"id": "stone", "chapter": 1, "text": "Gather stone", "item": "stone", "need": 2},
+	{"id": "campfire", "chapter": 1, "text": "Build a campfire"},
+	{"id": "fibre", "chapter": 1, "text": "Gather fibre", "item": "fibre", "need": 2},
+	{"id": "wood2", "chapter": 1, "text": "Gather wood for a shelter", "item": "wood", "need": 6},
+	{"id": "lean_to", "chapter": 1, "text": "Build a shelter"},
+	{"id": "smoke", "chapter": 2, "text": "Follow the smoke inland"},
+	{"id": "talk", "chapter": 2, "text": "Talk to the stranger"},
+	{"id": "raft_wood", "chapter": 2, "text": "Gather timber for the raft", "item": "wood", "need": 8},
+	{"id": "raft_fibre", "chapter": 2, "text": "Gather fibre for rope", "item": "fibre", "need": 4},
+	{"id": "deliver", "chapter": 2, "text": "Bring the raft supplies to Silas"},
+	{"id": "hook", "chapter": 3, "text": "Chapter 3: the privateers are coming"},
 ]
+## Milestones that make earlier gather goals moot once reached.
+const MILESTONES := ["campfire", "lean_to", "deliver"]
 
 var hud: SurvivalHud
 var companion: TidePuck
 var camp: CampBuilder
+var silas: SilasCamp
 var index := 0
 var _audio: AudioStreamPlayer
 
@@ -48,6 +57,12 @@ func _done(step: Dictionary) -> bool:
 		"lean_to":
 			return camp != null and camp.placed.has("lean_to")
 		"smoke":
+			return silas != null and silas.stage >= SilasCamp.Stage.FOUND
+		"talk":
+			return silas != null and silas.stage >= SilasCamp.Stage.TALKED
+		"deliver":
+			return silas != null and silas.stage >= SilasCamp.Stage.DELIVERED
+		"hook":
 			return false
 	if step.has("item"):
 		return hud.count(step["item"]) >= int(step["need"])
@@ -59,7 +74,7 @@ func _done(step: Dictionary) -> bool:
 func _later_built(from: int) -> bool:
 	for i in range(from + 1, STEPS.size()):
 		var id: String = STEPS[i]["id"]
-		if (id == "campfire" or id == "lean_to") and _done(STEPS[i]):
+		if id in MILESTONES and _done(STEPS[i]):
 			return true
 	return false
 
@@ -80,4 +95,13 @@ func _process(_delta: float) -> void:
 	if step.has("item"):
 		text += "  %d/%d" % [mini(hud.count(step["item"]), int(step["need"])), int(step["need"])]
 	hud.objective = text
-	hud.objective_progress = float(index) / float(STEPS.size() - 1)
+	var chapter: int = step["chapter"]
+	hud.objective_chapter = CHAPTERS.get(chapter, CHAPTERS[2])
+	var first := 0
+	var count := 0
+	for i in STEPS.size():
+		if int(STEPS[i]["chapter"]) == chapter:
+			if count == 0:
+				first = i
+			count += 1
+	hud.objective_progress = 1.0 if chapter == 3 else float(index - first) / float(maxi(count, 1))

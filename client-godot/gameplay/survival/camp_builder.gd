@@ -31,7 +31,7 @@ var island: Node3D
 var height_at: Callable
 var live := false
 var placed: Dictionary = {}
-var _fire_light: OmniLight3D
+var _fire_lights: Array[OmniLight3D] = []
 var _clock := 0.0
 var _place_sound: AudioStream
 
@@ -62,9 +62,10 @@ func _process(delta: float) -> void:
 		hud.build_value = recipe["label"]
 		hud.build_caption = _cost_text(recipe["cost"])
 		hud.build_enabled = affordable(recipe)
-	if _fire_light:
-		_clock += delta
-		_fire_light.light_energy = 2.2 + sin(_clock * 13.0) * 0.25 + sin(_clock * 7.3) * 0.2
+	_clock += delta
+	for i in _fire_lights.size():
+		if is_instance_valid(_fire_lights[i]):
+			_fire_lights[i].light_energy = 2.2 + sin(_clock * 13.0 + i * 1.7) * 0.25 + sin(_clock * 7.3 + i) * 0.2
 
 func _cost_text(cost: Dictionary) -> String:
 	var parts: Array[String] = []
@@ -106,12 +107,12 @@ func place(recipe_id: String, spot: Vector3, yaw: float, animate := true) -> Nod
 		var model: Node3D = (load(KENNEY + part[0]) as PackedScene).instantiate()
 		root.add_child(model)
 		# Kit pieces that snap together (frame + canvas) share one scale.
-		var fit: float = shared_fit if float(part[1]) <= 0.0 else float(part[1]) / maxf(_height(model), 0.01)
+		var fit: float = shared_fit if float(part[1]) <= 0.0 else float(part[1]) / maxf(model_height(model), 0.01)
 		if float(part[1]) > 0.0 and shared_fit == 1.0:
 			shared_fit = fit
 		model.position = part[2] * fit
 		model.rotation.y = part[3]
-		_weather(model, str(part[0]))
+		weather(model, str(part[0]))
 		# Sailcloth is a single-sided sheet: keep it double-sided PBR.
 		if not str(part[0]).contains("canvas"):
 			IslesArtDirection.apply(model, -IslesArtDirection.sun_rays())
@@ -124,7 +125,7 @@ func place(recipe_id: String, spot: Vector3, yaw: float, animate := true) -> Nod
 		else:
 			model.scale = Vector3.ONE * fit
 	if recipe_id == "campfire":
-		_light_fire(root)
+		light_fire(root)
 	var audio := AudioStreamPlayer3D.new()
 	root.add_child(audio)
 	audio.stream = _place_sound
@@ -141,7 +142,9 @@ func place(recipe_id: String, spot: Vector3, yaw: float, animate := true) -> Nod
 			hud.subtitle("Smoke inland. Someone's made camp.\nUTC privateers? Or someone worth trusting?\nStorm's coming. Good thing we've a roof.", 7.0))
 	return root
 
-func _light_fire(root: Node3D) -> void:
+## Flames, smoke, flickering light and crackle on a fire pit (also used by
+## Silas's camp).
+func light_fire(root: Node3D) -> void:
 	var flames := GPUParticles3D.new()
 	flames.name = "Flames"
 	flames.amount = 18
@@ -204,12 +207,13 @@ func _light_fire(root: Node3D) -> void:
 	squad.material = smat
 	smoke.draw_pass_1 = squad
 	root.add_child(smoke)
-	_fire_light = OmniLight3D.new()
-	_fire_light.light_color = Color(1.0, 0.6, 0.3)
-	_fire_light.omni_range = 5.0
-	_fire_light.light_energy = 2.2
-	_fire_light.position = Vector3(0, 0.5, 0)
-	root.add_child(_fire_light)
+	var fire_light := OmniLight3D.new()
+	fire_light.light_color = Color(1.0, 0.6, 0.3)
+	fire_light.omni_range = 5.0
+	fire_light.light_energy = 2.2
+	fire_light.position = Vector3(0, 0.5, 0)
+	root.add_child(fire_light)
+	_fire_lights.append(fire_light)
 	var crackle := AudioStreamPlayer3D.new()
 	crackle.stream = load("res://assets/rebuild/audio/campfire_crackle.ogg")
 	crackle.unit_size = 4.0
@@ -221,7 +225,7 @@ func _light_fire(root: Node3D) -> void:
 
 ## The Kenney colormap is toy-bright; weather wood to driftwood and the
 ## canvas to old sailcloth so camp pieces sit with the wreck and the palms.
-func _weather(root: Node, part: String) -> void:
+func weather(root: Node, part: String) -> void:
 	var tint := Color(1.0, 0.97, 0.92) if part.contains("canvas") or part.contains("bedroll") else Color(0.9, 0.86, 0.82)
 	for child in root.find_children("*", "MeshInstance3D", true, false):
 		var mesh_instance := child as MeshInstance3D
@@ -235,7 +239,7 @@ func _weather(root: Node, part: String) -> void:
 			material.cull_mode = BaseMaterial3D.CULL_DISABLED
 			mesh_instance.set_surface_override_material(i, material)
 
-func _height(node: Node) -> float:
+func model_height(node: Node) -> float:
 	var box := _aabb(node, Transform3D.IDENTITY)
 	return box.size.y
 

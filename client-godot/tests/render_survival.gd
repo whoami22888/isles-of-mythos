@@ -22,7 +22,9 @@ func run() -> void:
 	if pose.begins_with("harvest"):
 		scene.harvest.auto_work = false
 	scene.capture_pose(base_pose)
-	for _i in 10:
+	# IOM_SURVIVAL_SETTLE=<frames> lets particles (smoke columns) build up.
+	var settle_frames := maxi(10, int(OS.get_environment("IOM_SURVIVAL_SETTLE")))
+	for _i in settle_frames:
 		await process_frame
 		await RenderingServer.frame_post_draw
 	if pose.begins_with("harvest"):

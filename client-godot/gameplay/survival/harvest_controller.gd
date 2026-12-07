@@ -45,6 +45,9 @@ var _pending_server := false
 var engaged := false
 ## Optional story/companion interaction that takes over the action button.
 var companion: TidePuck
+## Other story interactables (e.g. SilasCamp), duck-typed: can_interact(),
+## interaction_label(), prompt_name(), interact().
+var interactables: Array[Node] = []
 var _held_before := false
 
 func _ready() -> void:
@@ -93,17 +96,26 @@ func can_work(node: HarvestNode) -> bool:
 func _process(delta: float) -> void:
 	if player == null or hud == null:
 		return
-	if companion != null and companion.can_interact() and not _swinging:
+	var story: Node = null
+	if not _swinging:
+		if companion != null and companion.can_interact():
+			story = companion
+		else:
+			for candidate in interactables:
+				if is_instance_valid(candidate) and candidate.can_interact():
+					story = candidate
+					break
+	if story != null:
 		target = null
 		engaged = false
-		hud.action_label = companion.interaction_label()
+		hud.action_label = story.interaction_label()
 		hud.action_enabled = true
 		hud.action_progress = 0.0
-		hud.prompt = "Tide-Puck"
+		hud.prompt = "Tide-Puck" if story == companion else story.prompt_name()
 		_sync_viewmodel("hands")
 		player.set_working(false)
 		if held and not _held_before:
-			companion.interact()
+			story.interact()
 		_held_before = held
 		return
 	_held_before = held
