@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://4tu6qqu12gth"
-path="res://.godot/imported/coast_sand_01_diff_1k.jpg-5dcc83c38a800b433d6ea1cda27d2983.ctex"
+uid="uid://clijsxq1ks37a"
+path="res://.godot/imported/sparse_grass_diff_1k.jpg-e229f614eeb843ad31ad65c5b043c926.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/rebuild/polyhaven_ground/coast_sand_01_diff_1k.jpg"
-dest_files=["res://.godot/imported/coast_sand_01_diff_1k.jpg-5dcc83c38a800b433d6ea1cda27d2983.ctex"]
+source_file="res://assets/external/polyhaven/sparse_grass/sparse_grass_diff_1k.jpg"
+dest_files=["res://.godot/imported/sparse_grass_diff_1k.jpg-e229f614eeb843ad31ad65c5b043c926.ctex"]
 
 [params]
 
