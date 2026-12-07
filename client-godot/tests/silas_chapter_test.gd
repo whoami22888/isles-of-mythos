@@ -64,8 +64,8 @@ func _initialize() -> void:
 		failures.append("delivery beats can be advanced with NEXT")
 	silas.interact()
 	silas.interact()
-	if silas.can_interact():
-		failures.append("no interaction after the delivery beats")
+	if not silas.can_interact() or silas.interaction_label() != "SAIL":
+		failures.append("SAIL offered after the delivery beats (got %s)" % silas.interaction_label())
 	await create_timer(1.0).timeout
 	if silas.stage != SilasCamp.Stage.DELIVERED or hud.count("wood") != 0 or hud.count("fibre") != 0:
 		failures.append("delivery spends 6 wood + 4 fibre")
@@ -77,8 +77,8 @@ func _initialize() -> void:
 		failures.append("raft completes (%d logs)" % logs)
 	if silas.privateer == null:
 		failures.append("privateer appears")
-	if not hud.objective.begins_with("Chapter 3"):
-		failures.append("ends on the Chapter 3 hook (got '%s')" % hud.objective)
+	if not hud.objective.begins_with("Set sail with Silas") or not hud.objective_chapter.begins_with("CHAPTER 3"):
+		failures.append("Chapter 3 starts: set sail (got '%s' / %s)" % [hud.objective, hud.objective_chapter])
 	# Live sessions never reveal the offline story camp.
 	var live_camp := SilasCamp.new()
 	live_camp.live = true

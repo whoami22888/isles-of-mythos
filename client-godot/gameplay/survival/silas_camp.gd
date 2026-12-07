@@ -40,6 +40,9 @@ const DELIVER_BEATS := [
 
 ## Per-run raft price: the wreck-crystal choice changes how far Silas trusts you.
 var raft_cost: Dictionary = RAFT_COST.duplicate()
+## Chapter 3: the finished raft takes the crew out to Silas's cutter.
+signal sail_requested
+var sailed := false
 ## Extra talk beat reacting to the wreck-crystal choice ("" = none).
 var choice_beat := ""
 var island: Node3D
@@ -129,8 +132,8 @@ func can_interact() -> bool:
 	if live or stage < Stage.FOUND:
 		return false
 	# Delivery beats still play after the stage flips to DELIVERED; keep
-	# NEXT routed to Silas until they finish.
-	if stage == Stage.DELIVERED and _beat_index < 0:
+	# NEXT routed to Silas until they finish. Then SAIL starts Chapter 3.
+	if stage == Stage.DELIVERED and _beat_index < 0 and sailed:
 		return false
 	var d := player.global_position.distance_to(silas.global_position)
 	return d < TALK_RANGE
@@ -138,6 +141,8 @@ func can_interact() -> bool:
 func interaction_label() -> String:
 	if _beat_index >= 0:
 		return "NEXT"
+	if stage == Stage.DELIVERED:
+		return "SAIL"
 	if stage == Stage.TALKED:
 		return "GIVE" if affordable() else "TALK"
 	return "TALK"
@@ -154,6 +159,10 @@ func affordable() -> bool:
 func interact() -> void:
 	if _beat_index >= 0:
 		_next_beat()
+		return
+	if stage == Stage.DELIVERED:
+		sailed = true
+		sail_requested.emit()
 		return
 	if stage == Stage.FOUND:
 		_play("Wave")
