@@ -12,6 +12,7 @@ signal action_held(held: bool)
 signal view_toggled
 signal auto_work_toggled(enabled: bool)
 signal camp_requested
+signal build_pressed
 
 const ITEMS := [
 	["wood", "Wood", Color("#d9a35b")],
@@ -30,6 +31,11 @@ var action_pressed := false
 var prompt := ""
 var first_person := true
 var show_camp := false
+## Camp build button (offline sandbox recipes; see CampBuilder).
+var show_build := false
+var build_enabled := false
+var build_value := "BUILD"
+var build_caption := ""
 var _counts: Dictionary = {}
 var _count_labels: Dictionary = {}
 var _chips: Dictionary = {}
@@ -215,6 +221,10 @@ func _auto_center() -> Vector2:
 	var view := get_viewport_rect().size
 	return Vector2(view.x - 262, view.y - 190)
 
+func _build_center() -> Vector2:
+	var view := get_viewport_rect().size
+	return Vector2(view.x - 130, view.y - 300)
+
 func _camp_rect() -> Rect2:
 	var view := get_viewport_rect().size
 	return Rect2(view.x - 190, 14, 172, 48)
@@ -235,6 +245,12 @@ func _draw() -> void:
 	_draw_centered(action_label, centre, 26, Color.WHITE if action_enabled else Color(1, 1, 1, 0.45))
 	_draw_round_button(_view_center(), "1ST" if first_person else "3RD", "VIEW")
 	_draw_round_button(_auto_center(), "ON" if auto_work else "OFF", "AUTO")
+	if show_build:
+		var bc := _build_center()
+		draw_circle(bc, 46, Color(0.55, 0.32, 0.1, 0.82) if build_enabled else Color(0.08, 0.06, 0.04, 0.55))
+		draw_arc(bc, 46, 0, TAU, 40, Color(1, 0.9, 0.7, 0.6 if build_enabled else 0.3), 2.0)
+		_draw_centered(build_value, bc + Vector2(0, -7), 18, Color.WHITE if build_enabled else Color(1, 1, 1, 0.5))
+		_draw_centered(build_caption, bc + Vector2(0, 15), 12, Color(1, 0.9, 0.75, 0.9 if build_enabled else 0.5))
 	if show_camp:
 		var rect := _camp_rect()
 		draw_rect(rect, Color(0.08, 0.06, 0.04, 0.7))
@@ -265,6 +281,9 @@ func _press_at(point: Vector2, index: int) -> bool:
 	if point.distance_to(_auto_center()) <= 46:
 		auto_work = not auto_work
 		auto_work_toggled.emit(auto_work)
+		return true
+	if show_build and point.distance_to(_build_center()) <= 50:
+		build_pressed.emit()
 		return true
 	if show_camp and _camp_rect().has_point(point):
 		camp_requested.emit()
@@ -304,6 +323,8 @@ func _input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion and _look_index == -10:
 		look_dragged.emit(event.position - _look_last)
 		_look_last = event.position
+	elif event is InputEventKey and event.keycode == KEY_B and event.pressed and not event.echo and show_build:
+		build_pressed.emit()
 	elif event is InputEventKey and event.keycode == KEY_E and not event.echo:
 		action_pressed = event.pressed
 		action_held.emit(event.pressed)
