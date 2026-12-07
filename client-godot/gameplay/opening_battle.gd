@@ -859,7 +859,7 @@ func _build_leviathan() -> void:
 	if packed == null:
 		return
 	var skin := StandardMaterial3D.new()
-	skin.albedo_color = Color(0.16, 0.24, 0.26)
+	skin.albedo_color = Color(0.3, 0.5, 0.47)
 	skin.roughness = 0.38
 	skin.metallic = 0.1
 	skin.rim_enabled = true
