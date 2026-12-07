@@ -83,3 +83,7 @@ Assets used by `client-godot/gameplay/survival/` (first-person survival island) 
 - `fern_02.glb` SHA-256 `9353c371ad4b89e4560417cd1d9bd3efbf133c031058f7fbef2970a63f059846`. Used as the fibre bush.
 
 Rocks and ore reuse the already-admitted Poly Haven `coast_rocks_05` bounded LOD (`assets/external/generated/bounded_lods/coast_rocks_05.glb`); the ore is the same mesh with a rust tint at runtime.
+
+## Intro (opening battle) usage
+
+`gameplay/opening_battle.gd` now uses the UMC humans above for the captain, crew, navy and boarders (Walk/Interact/Idle_Sword/Run/Sword_Slash/Roll), the Quaternius `Prop_Cannon` / `Prop_Barrel` on deck, six `Enemy_Tentacle` instances (dark material override) for the Leviathan, and the Grab3D palm on the island. The procedural serpent mesh, volcano cone and waterfall sheet were removed. The Kenney Animated Characters files under `assets/opening/kenney/` are no longer referenced by the opening; they are left in place.
