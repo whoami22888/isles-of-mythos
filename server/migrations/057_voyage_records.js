@@ -26,9 +26,20 @@ export const up = (pgm) => {
     created_at: { type: "timestamptz", notNull: true, default: pgm.func("CURRENT_TIMESTAMP") },
   });
   pgm.createIndex("survival_voyage_runs", ["user_id", "created_at"]);
+  // Server-recorded voyage starts: a result needs an unused run id from the
+  // same player, and the server's own clock bounds the claimed time.
+  pgm.createTable("survival_voyage_starts", {
+    id: { type: "uuid", primaryKey: true, default: pgm.func("gen_random_uuid()") },
+    user_id: { type: "uuid", notNull: true, references: "player_profiles(user_id)", onDelete: "CASCADE" },
+    voyage_id: { type: "varchar(32)", notNull: true },
+    started_at: { type: "timestamptz", notNull: true, default: pgm.func("CURRENT_TIMESTAMP") },
+    finished_at: { type: "timestamptz" },
+  });
+  pgm.createIndex("survival_voyage_starts", ["user_id", "started_at"]);
 };
 
 export const down = (pgm) => {
+  pgm.dropTable("survival_voyage_starts");
   pgm.dropTable("survival_voyage_runs");
   pgm.dropTable("survival_voyage_records");
 };

@@ -58,6 +58,59 @@ func _initialize() -> void:
 	scene._on_gull_rock_won(70.0, 2)
 	if crew.crew_nodes.size() != 3 or int(crew.best_seconds) != 70 or crew.best_stars != 3:
 		failures.append("replay keeps crew and best stars, improves time")
+	# Replays stay open at the dock after the first win.
+	var dock := Node3D.new()
+	scene.add_child(dock)
+	dock.global_position = scene.player.global_position + Vector3(1.0, 0, 0)
+	scene.camp.placed["dock"] = dock
+	if crew._action() != "sail":
+		failures.append("dock still offers the voyage after victory (got '%s')" % crew._action())
+	scene.camp.placed.erase("dock")
+	dock.queue_free()
+	# The personal best survives a restart (device save) and takes the server's best.
+	var restored := ScatteredCrew.new()
+	restored.best_path = crew.best_path
+	restored.load_best()
+	if int(restored.best_seconds) != 70 or restored.best_stars != 3:
+		failures.append("best restored after restart (%ds %d★)" % [int(restored.best_seconds), restored.best_stars])
+	restored.restore_best(65.0, 3)
+	if int(restored.best_seconds) != 65:
+		failures.append("server best wins when better")
+	restored.free()
+	# The crew bundle is buyable from the shop (one-time offer card), the pass is not duplicated there.
+	var panel := StorePanel.new()
+	panel.store = scene.store
+	scene.hud.add_child(panel)
+	await process_frame
+	var texts: Array[String] = []
+	var stack: Array[Node] = [panel]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		stack.append_array(n.get_children())
+		if n is Label:
+			texts.append((n as Label).text)
+	if not "Scattered Crew Bundle" in texts:
+		failures.append("crew bundle has a purchase card")
+	if "Isles Pass: Season 1 Premium" in texts:
+		failures.append("pass stays in the PASS tab")
+	panel.queue_free()
+	# Live voyages: the result waits for the server's run id and carries it.
+	var live := SurvivalLive.new()
+	scene.add_child(live)
+	var sent: Array = []
+	var held: Array = []
+	live.request_sender = func(_m: int, path: String, body: Variant, done: Callable) -> void:
+		sent.append([path, (body as Dictionary).duplicate()])
+		if path == "/survival/voyage/start":
+			held.append(done)
+		else:
+			done.call(200, {"stars": 3, "best": {"seconds": 61.0, "stars": 3}})
+	live.start_voyage("gull_rock")
+	live.record_voyage("gull_rock", 61.0, 3)
+	(held[0] as Callable).call(200, {"runId": "11111111-2222-4333-8444-555555555555"})
+	if sent.size() != 2 or str(sent[1][1].get("runId", "")) != "11111111-2222-4333-8444-555555555555":
+		failures.append("voyage result carries the server run id (%s)" % [sent])
+	live.queue_free()
 	if scene.camp.unlocked.call("watchtower"):
 		failures.append("watchtower locked before muster")
 	crew.muster(false)

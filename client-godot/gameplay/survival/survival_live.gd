@@ -12,6 +12,8 @@ signal hauled(quantity: int)
 signal failed(code: String)
 ## A reward-bearing request succeeded (pass XP / currency changed on the server).
 signal rewarded
+## Server's answer for a recorded voyage (stars, best, cosmeticGranted).
+signal voyage_recorded(result: Dictionary)
 
 ## Steps the client reports; camp and raft steps come from their own routes.
 const CLIENT_STEPS := ["wreck", "feed", "crystal", "smoke", "talk", "launch", "reef", "privateer",
@@ -85,13 +87,38 @@ func _send_step(step_id: String, attempt: int) -> void:
 			bonded = true
 			_haul_timer.start())
 
+## Server-issued single-use run id for the voyage being sailed ("" = none).
+var voyage_run_id := ""
+var _awaiting_run: Array[Dictionary] = []
+
+## Casting off: the server records the start time and hands back a single-use
+## run id; the result is refused without it (no replayed or invented runs).
+func start_voyage(voyage_id: String) -> void:
+	voyage_run_id = ""
+	_enqueue(HTTPClient.METHOD_POST, "/survival/voyage/start", {"voyageId": voyage_id}, func(code: int, body: Variant) -> void:
+		if code == 200 and body is Dictionary:
+			voyage_run_id = str(body.get("runId", ""))
+		for pending in _awaiting_run:
+			pending["runId"] = voyage_run_id
+		_awaiting_run.clear()
+		if code != 200:
+			failed.emit(str(body.get("error", code)) if body is Dictionary else str(code)))
+
 ## Rescue run time for the weekly Gull Rock board (server keeps the best).
 func record_voyage(voyage_id: String, seconds: float, stars: int) -> void:
-	_enqueue(HTTPClient.METHOD_POST, "/survival/voyage", {"voyageId": voyage_id, "seconds": snappedf(seconds, 0.1), "stars": stars}, func(code: int, body: Variant) -> void:
+	var payload := {"voyageId": voyage_id, "seconds": snappedf(seconds, 0.1), "stars": stars, "runId": voyage_run_id}
+	if voyage_run_id.is_empty():
+		# The start is still queued ahead of this; it fills the id in before sending.
+		_awaiting_run.append(payload)
+	voyage_run_id = ""
+	_enqueue(HTTPClient.METHOD_POST, "/survival/voyage", payload, func(code: int, body: Variant) -> void:
 		if code != 200:
 			failed.emit(str(body.get("error", code)) if body is Dictionary else str(code))
-		elif body is Dictionary and bool(body.get("cosmeticGranted", false)):
-			rewarded.emit())
+			return
+		if body is Dictionary:
+			voyage_recorded.emit(body)
+			if bool(body.get("cosmeticGranted", false)):
+				rewarded.emit())
 
 func build(structure_id: String, local: Vector3, yaw: float) -> void:
 	_enqueue(HTTPClient.METHOD_POST, "/survival/camp/build", {"structureId": structure_id, "x": snappedf(local.x, 0.01), "z": snappedf(local.z, 0.01), "yaw": snappedf(wrapf(yaw, -PI, PI), 0.001)}, func(code: int, body: Variant) -> void:

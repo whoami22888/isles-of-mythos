@@ -59,6 +59,8 @@ var is_mustered := false
 var cliffhanger_seen := false
 var best_seconds := 0.0
 var best_stars := 0
+## Where the personal best is kept on this device ("" = not saved).
+var best_path := ""
 var bottle: Node3D
 var crew_nodes: Array[Node3D] = []
 var _dialog: Control
@@ -92,13 +94,13 @@ func _action() -> String:
 		return "bottle" if _near(bottle.global_position, RANGE) else ""
 	if choice.is_empty():
 		return "choose" if _near(bottle.global_position, RANGE) else ""
+	var at_dock: bool = camp != null and camp.placed.has("dock") and _near(camp.placed["dock"].global_position, DOCK_RANGE)
 	if voyage < 3:
-		if camp and camp.placed.has("dock") and _near(camp.placed["dock"].global_position, DOCK_RANGE):
-			return "sail"
-		return ""
+		return "sail" if at_dock else ""
 	if not crew_nodes.is_empty() and _near(crew_nodes[0].get_parent().global_position, CREW_RANGE):
 		return "muster"
-	return ""
+	# Replays stay open at the dock: beat your best, earn the 3-star sails, weekly board.
+	return "sail" if at_dock else ""
 
 func _near(at: Vector3, range_m: float) -> bool:
 	var d := player.global_position - at
@@ -224,7 +226,7 @@ func open_roster() -> void:
 	dialog.body = "\n".join(lines)
 	dialog.options = [
 		["muster", {"title": "ALL HANDS", "tag": "Crew", "body": "Welcome them to the fire.\nOne empty berth: recruit a friend\nwith your crew code."}],
-		["offer", {"title": "SCATTERED CREW BUNDLE", "tag": "Shop", "body": "Wake Bosun's Coat, Gull Rock Gold\nsails and 250 pearls.\nCosmetic only."}],
+		["offer", {"title": "SCATTERED CREW BUNDLE", "tag": "Shop", "body": "Wake Bosun's Coat, Mythos Wake\nsails and 250 pearls.\nCosmetic only."}],
 	]
 	dialog.picked.connect(func(value: String) -> void:
 		if is_instance_valid(_dialog):
@@ -328,4 +330,29 @@ func record_run(seconds: float, stars: int) -> bool:
 	if better:
 		best_seconds = seconds
 		best_stars = maxi(best_stars, stars)
+		_save_best()
 	return better
+
+## Server best (live) or the device's saved best after a restart.
+func restore_best(seconds: float, stars: int) -> void:
+	if stars <= 0 or seconds <= 0.0:
+		return
+	if best_stars == 0 or seconds < best_seconds:
+		best_seconds = seconds
+		best_stars = maxi(best_stars, stars)
+		_save_best()
+
+func load_best() -> void:
+	if best_path.is_empty():
+		return
+	var cfg := ConfigFile.new()
+	if cfg.load(best_path) == OK:
+		restore_best(float(cfg.get_value("gull_rock", "seconds", 0.0)), int(cfg.get_value("gull_rock", "stars", 0)))
+
+func _save_best() -> void:
+	if best_path.is_empty():
+		return
+	var cfg := ConfigFile.new()
+	cfg.set_value("gull_rock", "seconds", best_seconds)
+	cfg.set_value("gull_rock", "stars", best_stars)
+	cfg.save(best_path)

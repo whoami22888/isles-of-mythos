@@ -314,6 +314,8 @@ func _build_scattered_crew() -> void:
 	add_child(crew)
 	# Washed up on the sand just above the waterline, near the wreck.
 	crew.build(_height_local(_shore_local(WRECK_LOCAL + Vector3(3.0, 0, 3.0), Vector3(0, 0, -1), 0.9)) + Vector3(0, 0.08, 0))
+	crew.best_path = retention.save_path.get_basename() + "_voyage.cfg"
+	crew.load_best()
 	objectives.crew = crew
 	harvest.interactables.append(crew)
 	camp.unlocked = func(id: String) -> bool:
@@ -392,6 +394,8 @@ func start_sailing(mission := "blockade") -> void:
 	hud.sailing = true
 	sail.finished.connect(_on_sail_finished)
 	if mission == "gull_rock":
+		if survival_live:
+			survival_live.start_voyage("gull_rock")
 		crew.voyage = maxi(crew.voyage, 1)
 		hud.subtitle("SILAS: Three souls on driftwood off Gull Rock.\nSILAS: Ease her in slow beside each one, and be quick about it.", 5.0)
 		sail.rescued_one.connect(func(count: int) -> void:
@@ -819,6 +823,10 @@ func _start_survival_live(base: String) -> void:
 	survival_live.hauled.connect(func(quantity: int) -> void:
 		hud.toast("Tide-Puck hauled %d wood" % quantity))
 	survival_live.rewarded.connect(store.refresh)
+	survival_live.voyage_recorded.connect(func(result: Dictionary) -> void:
+		var best = result.get("best", {})
+		if crew and best is Dictionary:
+			crew.restore_best(float(best.get("seconds", 0.0)), int(best.get("stars", 0))))
 	survival_live.failed.connect(func(code: String) -> void:
 		if code == "INSUFFICIENT_INVENTORY":
 			hud.toast("Not enough supplies yet")

@@ -81,6 +81,12 @@ export const VOYAGES: Record<string, { afterStep: string; minSeconds: number; st
   gull_rock: { afterStep: "castaways", minSeconds: 45, starTimes: [90, 150], threeStarCosmetic: "sail.gullrock_gold" },
 };
 
+/** A started run must be finished within this many seconds. */
+export const VOYAGE_RUN_TTL_SECONDS = 3600;
+/** Allowance for client/server clock and transport differences. */
+export const VOYAGE_CLOCK_SLACK_SECONDS = 2;
+export const VOYAGE_STARTS_PER_HOUR = 30;
+
 export function voyageStars(voyageId: string, seconds: number): number {
   const v = VOYAGES[voyageId];
   if (!v) return 0;
@@ -160,7 +166,7 @@ export class Survival {
    * runs under the floor are refused. A 3-star run grants the voyage's
    * cosmetic once. Returns this week's best for the player.
    */
-  async recordVoyage(userId: string, voyageId: string, seconds: number, now = new Date()) {
+  async recordVoyage(userId: string, voyageId: string, seconds: number, runId: string, now = new Date()) {
     const voyage = Object.hasOwn(VOYAGES, voyageId) ? VOYAGES[voyageId] : undefined;
     if (!voyage) throw new StoreError("UNKNOWN_VOYAGE", 400);
     if (!Number.isFinite(seconds) || seconds < voyage.minSeconds) throw new StoreError("RUN_TOO_FAST", 409);
@@ -170,6 +176,16 @@ export class Survival {
       await this.lock(tx, userId);
       const done = await this.doneSteps(tx, userId);
       this.requireAfter(done, [voyage.afterStep]);
+      // Single use: the run must be this player's, unfinished and recent.
+      const run = await tx.query<{ started_at: Date }>(
+        `UPDATE survival_voyage_starts SET finished_at=$4 WHERE id=$1 AND user_id=$2 AND voyage_id=$3 AND finished_at IS NULL
+           AND started_at > $4::timestamptz - make_interval(secs => $5) RETURNING started_at`,
+        [runId, userId, voyageId, now, VOYAGE_RUN_TTL_SECONDS]);
+      if (!run.rows[0]) throw new StoreError("RUN_NOT_STARTED", 409);
+      // The rescue clock ends before the brig fight, so the whole run on the
+      // server's clock must cover the claimed rescue time plus the fight.
+      const elapsed = (now.getTime() - run.rows[0].started_at.getTime()) / 1000;
+      if (seconds + MIN_BATTLE_SECONDS > elapsed + VOYAGE_CLOCK_SLACK_SECONDS) throw new StoreError("RUN_TOO_FAST", 409);
       const r = await tx.query<{ best_seconds: number; stars: number; runs: number }>(
         `INSERT INTO survival_voyage_records(user_id,voyage_id,week_start,best_seconds,stars,runs,updated_at)
          VALUES($1,$2,$3,$4,$5,1,$6)
@@ -190,6 +206,22 @@ export class Survival {
       }
       const row = r.rows[0];
       return { voyageId, stars, week, best: { seconds: Number(row.best_seconds), stars: row.stars, runs: row.runs }, cosmeticGranted };
+    });
+  }
+
+  /** Casting off: records the server start time and returns a single-use run id. */
+  async startVoyage(userId: string, voyageId: string, now = new Date()) {
+    const voyage = Object.hasOwn(VOYAGES, voyageId) ? VOYAGES[voyageId] : undefined;
+    if (!voyage) throw new StoreError("UNKNOWN_VOYAGE", 400);
+    return inTx(this.db, async (tx) => {
+      await this.lock(tx, userId);
+      this.requireAfter(await this.doneSteps(tx, userId), [voyage.afterStep]);
+      const recent = await tx.query<{ n: string }>(
+        "SELECT count(*) AS n FROM survival_voyage_starts WHERE user_id=$1 AND started_at > $2::timestamptz - interval '1 hour'", [userId, now]);
+      if (Number(recent.rows[0]?.n ?? 0) >= VOYAGE_STARTS_PER_HOUR) throw new StoreError("RATE_LIMITED", 429);
+      const r = await tx.query<{ id: string }>(
+        "INSERT INTO survival_voyage_starts(user_id,voyage_id,started_at) VALUES($1,$2,$3) RETURNING id", [userId, voyageId, now]);
+      return { voyageId, runId: r.rows[0].id, startedAt: now.toISOString() };
     });
   }
 
@@ -340,10 +372,15 @@ export function registerSurvivalRoutes(app: FastifyInstance, db: Pool, players: 
     config: { rateLimit: { max: 20, timeWindow: "1 minute" } },
   }, (request, reply) => run(request, reply, (u) => survival.build(u, request.body.structureId, request.body.x, request.body.z, request.body.yaw ?? 0), true));
 
-  app.post<{ Body: { voyageId: string; seconds: number; stars?: number } }>("/survival/voyage", {
-    schema: { ...auth, body: { type: "object", additionalProperties: false, required: ["voyageId", "seconds"], properties: { voyageId: { type: "string", pattern: "^[a-z_]{1,32}$" }, seconds: { type: "number", minimum: 0, maximum: 86400 }, stars: { type: "integer", minimum: 0, maximum: 3 } } } },
+  app.post<{ Body: { voyageId: string } }>("/survival/voyage/start", {
+    schema: { ...auth, body: { type: "object", additionalProperties: false, required: ["voyageId"], properties: { voyageId: { type: "string", pattern: "^[a-z_]{1,32}$" } } } },
     config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
-  }, (request, reply) => run(request, reply, (u) => survival.recordVoyage(u, request.body.voyageId, request.body.seconds), true));
+  }, (request, reply) => run(request, reply, (u) => survival.startVoyage(u, request.body.voyageId)));
+
+  app.post<{ Body: { voyageId: string; seconds: number; runId: string; stars?: number } }>("/survival/voyage", {
+    schema: { ...auth, body: { type: "object", additionalProperties: false, required: ["voyageId", "seconds", "runId"], properties: { voyageId: { type: "string", pattern: "^[a-z_]{1,32}$" }, seconds: { type: "number", minimum: 0, maximum: 86400 }, runId: { type: "string", format: "uuid" }, stars: { type: "integer", minimum: 0, maximum: 3 } } } },
+    config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
+  }, (request, reply) => run(request, reply, (u) => survival.recordVoyage(u, request.body.voyageId, request.body.seconds, request.body.runId), true));
 
   app.get<{ Querystring: { voyageId?: string } }>("/survival/voyage/board", {
     schema: { ...auth, querystring: { type: "object", additionalProperties: false, properties: { voyageId: { type: "string", pattern: "^[a-z_]{1,32}$" } } } },
