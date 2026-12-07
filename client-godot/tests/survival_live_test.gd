@@ -105,6 +105,29 @@ func _initialize() -> void:
 		failures.append("launch retried before reef (%s)" % [sent])
 	if rewards["n"] < 2:
 		failures.append("reward-bearing successes trigger a store refresh (%d)" % rewards["n"])
+	# A lost response: the retry gets ALREADY_BUILT / ALREADY_DELIVERED and reconciles.
+	await _idle(scene)
+	var fresh := SurvivalLive.new()
+	scene.add_child(fresh)
+	var events := {"built": 0, "delivered": 0, "progress": 0, "failed": 0}
+	fresh.request_sender = func(_m: int, path: String, _b: Variant, done: Callable) -> void:
+		match path:
+			"/survival/camp/build":
+				done.call(409, {"error": "ALREADY_BUILT"})
+			"/survival/raft/deliver":
+				done.call(409, {"error": "ALREADY_DELIVERED"})
+			"/survival/progress":
+				events["progress"] += 1
+				done.call(200, {"steps": ["deliver"], "camp": [], "companion": {"bonded": false}})
+	fresh.delivered.connect(func() -> void: events["delivered"] += 1)
+	fresh.failed.connect(func(_c: String) -> void: events["failed"] += 1)
+	fresh._haul_timer = Timer.new()
+	fresh.add_child(fresh._haul_timer)
+	fresh.build("lean_to", Vector3.ZERO, 0.0)
+	fresh.deliver_raft()
+	await _idle(scene)
+	if events["progress"] < 1 or events["delivered"] != 1 or events["failed"] != 0:
+		failures.append("duplicate responses reconcile instead of failing (%s)" % [events])
 	_finish(failures)
 
 func _idle(scene: Node) -> void:

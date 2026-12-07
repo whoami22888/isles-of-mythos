@@ -74,6 +74,9 @@ func build(structure_id: String, local: Vector3, yaw: float) -> void:
 		if code == 200:
 			built.emit(structure_id, local, yaw)
 			rewarded.emit()
+		elif body is Dictionary and body.get("error") == "ALREADY_BUILT":
+			# Committed earlier (e.g. the first response was lost): reconcile.
+			refresh()
 		else:
 			failed.emit(str(body.get("error", code)) if body is Dictionary else str(code)))
 
@@ -83,6 +86,9 @@ func deliver_raft() -> void:
 			steps["deliver"] = true
 			delivered.emit()
 			rewarded.emit()
+		elif body is Dictionary and body.get("error") == "ALREADY_DELIVERED":
+			steps["deliver"] = true
+			delivered.emit()
 		else:
 			failed.emit(str(body.get("error", code)) if body is Dictionary else str(code)))
 
@@ -118,15 +124,27 @@ func _run(job: Array) -> void:
 		_busy = false
 		_pump())
 
-func _send_http(method: int, path: String, body: Variant, done: Callable) -> void:
+## Renews the access token: (done: Callable(ok: bool, token: String)). Set by the island.
+var token_refresher: Callable
+
+func _send_http(method: int, path: String, body: Variant, done: Callable, retried := false) -> void:
 	var http := HTTPRequest.new()
 	add_child(http)
 	http.request_completed.connect(func(_r: int, code: int, _h: PackedStringArray, raw: PackedByteArray) -> void:
 		var parsed = JSON.parse_string(raw.get_string_from_utf8()) if raw.size() > 0 else {}
 		http.queue_free()
+		if code == 401 and not retried and token_refresher.is_valid():
+			token_refresher.call(func(ok: bool, token: String) -> void:
+				if ok:
+					_token = token
+					_send_http(method, path, body, done, true)
+				else:
+					done.call(code, parsed if parsed != null else {}))
+			return
 		done.call(code, parsed if parsed != null else {}))
 	var headers := PackedStringArray(["Authorization: Bearer " + _token, "Content-Type: application/json"])
-	var err := http.request(_base_url.trim_suffix("/") + path, headers, method, "" if body == null else JSON.stringify(body))
+	var payload := "" if method == HTTPClient.METHOD_GET else ("{}" if body == null else JSON.stringify(body))
+	var err := http.request(_base_url.trim_suffix("/") + path, headers, method, payload)
 	if err != OK:
 		http.queue_free()
 		done.call(0, {})

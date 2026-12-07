@@ -735,6 +735,7 @@ func _start_survival_live(base: String) -> void:
 		elif code not in ["STEP_OUT_OF_ORDER", "ALREADY_BUILT", "HAUL_COOLDOWN", "NOT_BONDED"]:
 			hud.toast("Server: " + code))
 	survival_live.progress_loaded.connect(_apply_live_progress)
+	survival_live.token_refresher = _refresh_access
 	survival_live.configure(base, _token)
 
 func _apply_live_progress(progress: Dictionary) -> void:

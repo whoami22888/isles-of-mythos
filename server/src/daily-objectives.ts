@@ -53,7 +53,9 @@ export async function progressFor(db: Queryable, userId: string, objective: Dail
     return Number(rows[0]?.total ?? 0);
   }
   const { rows } = await db.query<{ total: string }>(
-    "SELECT COUNT(*)::bigint AS total FROM craft_requests WHERE user_id=$1 AND created_at >= ($2::date::timestamp AT TIME ZONE 'UTC') AND created_at < (($2::date + 1)::timestamp AT TIME ZONE 'UTC')",
+    // Crafts plus survival camp builds (each structure is built once), same UTC day.
+    "SELECT ((SELECT COUNT(*) FROM craft_requests WHERE user_id=$1 AND created_at >= ($2::date::timestamp AT TIME ZONE 'UTC') AND created_at < (($2::date + 1)::timestamp AT TIME ZONE 'UTC'))"
+      + " + (SELECT COUNT(*) FROM survival_camp_structures WHERE user_id=$1 AND built_at >= ($2::date::timestamp AT TIME ZONE 'UTC') AND built_at < (($2::date + 1)::timestamp AT TIME ZONE 'UTC')))::bigint AS total",
     [userId, day],
   );
   return Number(rows[0]?.total ?? 0);

@@ -75,6 +75,9 @@ describe("live survival progress", () => {
       const progress = (await t.call("GET", "/survival/progress")).body;
       expect(progress.camp?.map((c: { structureId: string }) => c.structureId)).toEqual(["campfire", "lean_to"]);
       expect(progress.steps).toEqual(expect.arrayContaining(["campfire", "lean_to"]));
+      // Camp builds count toward the daily "Build or craft" objective.
+      const daily = (await t.call("GET", "/daily-objectives")).body as { objectives?: { objectiveId: string; progress: number }[] };
+      expect(daily.objectives?.find((o) => o.objectiveId === "craft.any")?.progress).toBe(2);
       expect((await t.call("POST", "/survival/camp/build", { structureId: "palace", x: 0, z: 0 })).status).toBe(400);
       for (const inherited of ["constructor", "__proto__", "toString"]) {
         await expect(t.survival.build(t.userId, inherited, 0, 0, 0)).rejects.toThrow("UNKNOWN_STRUCTURE");
