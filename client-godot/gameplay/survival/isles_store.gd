@@ -122,8 +122,12 @@ func tint_for(slot: String) -> Color:
 func boost_active(boost_id: String) -> bool:
 	return float(boosts.get(boost_id, 0.0)) > Time.get_unix_time_from_system()
 
+## Real-money buttons only when the server confirmed it can fulfil: "fake"
+## (test store) or "play" with the billing plugin. Unknown or "off" never pays.
 func can_buy_real_money() -> bool:
-	return (live and (_billing != null or server_mode == "fake")) or (not live and fake_store)
+	if live:
+		return server_mode == "fake" or (server_mode == "play" and _billing != null)
+	return fake_store
 
 func is_claimable(tier: int, track: String) -> bool:
 	if tier > pass_tier() or claimed.has("%d:%s" % [tier, track]):
@@ -139,7 +143,10 @@ func buy_product(product_id: String) -> void:
 	if p["kind"] == "one_time" and one_time.has(product_id):
 		notice.emit("Already owned")
 		return
-	if live and _billing:
+	if live and not can_buy_real_money():
+		notice.emit("Purchases are not available right now")
+		return
+	if live and server_mode == "play" and _billing:
 		var result = _billing.call("purchase", product_id, "", "", false)
 		if result is Dictionary and int(result.get("response_code", 0)) != 0:
 			notice.emit("Purchase unavailable (%s)" % str(result.get("debug_message", result.get("response_code"))))
@@ -431,6 +438,11 @@ func _grant_boost_local(boost_id: String) -> void:
 	var now := Time.get_unix_time_from_system()
 	boosts[boost_id] = maxf(float(boosts.get(boost_id, 0.0)), now) + minutes * 60.0
 
+## Offline only: live ad counts come from the server view.
+func roll_ad_day() -> void:
+	if not live:
+		_roll_ad_day()
+
 func _roll_ad_day() -> void:
 	var day := Time.get_date_string_from_system(true)
 	if day != _ads_day:
@@ -459,6 +471,9 @@ func load_local() -> void:
 	boosts = cfg.get_value("store", "boosts", {})
 	_ads_day = str(cfg.get_value("store", "ads_day", ""))
 	ads_today = int(cfg.get_value("store", "ads_today", 0))
+	# A new UTC day resets the cap even if the player never taps WATCH AD.
+	if not live:
+		_roll_ad_day()
 
 func save_local() -> void:
 	if live:
@@ -513,15 +528,33 @@ func _random_id() -> String:
 	rng.randomize()
 	return "%x%x" % [Time.get_ticks_usec(), rng.randi()]
 
-func _send_http(method: int, path: String, body: Variant, done: Callable) -> void:
+## Renews the access token: (done: Callable(ok: bool, token: String)). Set by the island.
+var token_refresher: Callable
+
+func set_token(token: String) -> void:
+	if not token.is_empty() and not token.contains("\n") and not token.contains("\r"):
+		_token = token
+
+func _send_http(method: int, path: String, body: Variant, done: Callable, retried := false) -> void:
 	var http := HTTPRequest.new()
 	add_child(http)
 	http.request_completed.connect(func(_result: int, code: int, _headers: PackedStringArray, raw: PackedByteArray) -> void:
 		var parsed = JSON.parse_string(raw.get_string_from_utf8()) if raw.size() > 0 else {}
 		http.queue_free()
+		# Access tokens last 15 minutes: renew once and retry (purchase tokens are idempotent).
+		if code == 401 and not retried and token_refresher.is_valid():
+			token_refresher.call(func(ok: bool, token: String) -> void:
+				if ok:
+					set_token(token)
+					_send_http(method, path, body, done, true)
+				else:
+					done.call(code, parsed if parsed != null else {}))
+			return
 		done.call(code, parsed if parsed != null else {}))
 	var headers := PackedStringArray(["Authorization: Bearer " + _token, "Content-Type: application/json"])
-	http.request(_base_url.trim_suffix("/") + path, headers, method, "" if body == null else JSON.stringify(body))
+	# Fastify rejects an empty body sent as JSON, so body-less POSTs send {}.
+	var payload := "" if method == HTTPClient.METHOD_GET else ("{}" if body == null else JSON.stringify(body))
+	http.request(_base_url.trim_suffix("/") + path, headers, method, payload)
 
 # --- Cosmetics on models ---------------------------------------------------
 
