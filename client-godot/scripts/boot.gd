@@ -1348,7 +1348,9 @@ func _launch_internal_gameplay(message: Dictionary) -> void:
     if _adapter._url.is_empty() or _adapter._token.is_empty():
         return
     _release_title_media()
-    var scene_path := "res://gameplay/vertical_slice.tscn"
+    # First-person survival island is the overworld; the legacy camp scene
+    # stays reachable from its Camp & Quests button.
+    var scene_path := "res://gameplay/survival/survival_island.tscn"
     if not _opening_battle_done():
         scene_path = "res://gameplay/opening_battle.tscn"
         GameManager.set_game_state(GameManager.GameState.CINEMATIC)

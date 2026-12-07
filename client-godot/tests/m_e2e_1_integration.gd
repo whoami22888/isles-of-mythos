@@ -15,6 +15,8 @@ extends SceneTree
 
 const PROTOCOL_SCRIPT := preload("res://gameplay/vertical_slice_protocol.gd")
 const WORLD_SCENE := "res://gameplay/vertical_slice.tscn"
+## Boot and the opening now hand off to the first-person survival island.
+const SURVIVAL_SCENE := "res://gameplay/survival/survival_island.tscn"
 const TIMEOUT_MSEC := 15000
 const HANDOFF_SETTING := "application/config/internal_gameplay_handoff"
 
@@ -304,7 +306,11 @@ func _check_clean_teardown(session: Dictionary) -> void:
 # Only when the override is passed: the scaffold world must authenticate with the
 # in-memory session handed off from the test, without rendering the JWT.
 func _check_scaffold_handoff(ws_url: String, token: String) -> void:
-	var world = load(WORLD_SCENE).instantiate()
+	for scene_path in [SURVIVAL_SCENE, WORLD_SCENE]:
+		await _check_world_handoff(scene_path, ws_url, token)
+
+func _check_world_handoff(scene_path: String, ws_url: String, token: String) -> void:
+	var world = load(scene_path).instantiate()
 	world.begin_authenticated_session(ws_url, token)
 	root.add_child(world)
 	var authenticated := await _wait_until(func() -> bool: return world._client.is_authenticated())
