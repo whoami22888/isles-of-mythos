@@ -351,7 +351,20 @@ func _release(index: int) -> void:
 	if index == _look_index:
 		_look_index = -2
 
+## A full-screen overlay (store, quests) owns touches while it is open.
+var overlay_open := false:
+	set(value):
+		overlay_open = value
+		if value:
+			_look_index = -2
+			if _action_index != -2 or action_pressed:
+				_action_index = -2
+				action_pressed = false
+				action_held.emit(false)
+
 func _input(event: InputEvent) -> void:
+	if overlay_open:
+		return
 	var view := get_viewport_rect().size
 	if event is InputEventScreenTouch:
 		if event.pressed:

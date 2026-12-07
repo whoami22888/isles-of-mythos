@@ -239,7 +239,7 @@ func _tier_column(t: Dictionary) -> Control:
 			var sw := _swatch(store.cosmetic(str(reward["cosmetic"])), 40)
 			sw.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 			v.add_child(sw)
-		var text := _label(store._reward_text(reward).replace("Unlocked ", "").replace("Boost: ", ""), 15, INK, true)
+		var text := _label(store.reward_text(reward).replace("Unlocked ", "").replace("Boost: ", ""), 15, INK, true)
 		text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		text.custom_minimum_size = Vector2(126, 0)
 		v.add_child(text)
