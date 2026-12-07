@@ -96,4 +96,11 @@ export const config = {
   // One-time admin setup secret (t275u). Never has a default; unset or shorter than
   // 32 characters disables POST /admin/setup entirely.
   adminSetupToken: parseAdminSetupToken(process.env.ADMIN_SETUP_TOKEN),
+  // AI Warden client-integrity policy (public values, not secrets): the Android
+  // package, the release signing certificate SHA-256 list and buildId=contentHash pairs.
+  wardenPackageName: process.env.WARDEN_PACKAGE_NAME ?? "com.whoami22888.islesofmythos",
+  wardenSigningCerts: process.env.WARDEN_SIGNING_CERT_SHA256,
+  wardenBuildHashes: process.env.WARDEN_BUILD_HASHES,
+  // Minutes between Warden scans; 0 disables the timer (tests, single-shot jobs).
+  wardenScanMinutes: Math.max(0, Number.parseInt(process.env.WARDEN_SCAN_MINUTES ?? (environment === "test" ? "0" : "30"), 10) || 0),
 } as const;

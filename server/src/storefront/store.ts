@@ -10,7 +10,7 @@ export class StoreError extends Error {
   constructor(public readonly code: string, public readonly httpStatus: number) { super(code); }
 }
 
-type Tx = PoolClient;
+export type Tx = PoolClient;
 
 export async function inTx<T>(db: Pool, work: (tx: Tx) => Promise<T>): Promise<T> {
   const client = await db.connect();

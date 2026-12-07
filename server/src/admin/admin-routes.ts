@@ -4,10 +4,16 @@ import { AdminStore, ADMIN_MIN_PASSWORD_LENGTH, setupTokenMatches } from "./admi
 import { DEFAULT_GAME_SETTINGS, GAME_SETTING_RULES, gameSettings, gameSettingsVersion, validateGameSettings } from "./game-settings.js";
 import { collectPlayerStats, HAPPINESS_WEIGHTS } from "./stats.js";
 import { ADMIN_PAGE_CSS, ADMIN_PAGE_HTML, ADMIN_PAGE_JS } from "./admin-page.js";
+import type { Warden } from "../warden/warden.js";
+import { registerWardenAdminRoutes } from "../warden/warden-routes.js";
 
 export interface AdminRouteOptions {
   /** One-time setup secret; null disables POST /admin/setup. */
   setupToken: string | null;
+  /** AI Warden console (cases, actions, rollback, scan). */
+  warden?: Warden;
+  /** Reloads and pushes an online player's economy after an admin change. */
+  onEconomyChanged?: (userId: string) => Promise<void>;
 }
 
 const ADMIN_PAGE_HEADERS: Record<string, string> = {
@@ -148,6 +154,7 @@ export function registerAdminRoutes(app: FastifyInstance, db: Pool, store: Admin
       { schema: { tags: ["admin"], security: [{ bearerAuth: [] }], querystring: { type: "object", properties: { limit: { type: "integer", minimum: 1, maximum: 500 } } } } },
       async (request) => ({ entries: await store.auditLog(request.query.limit ?? 100) }),
     );
+    if (options.warden) registerWardenAdminRoutes(api, options.warden, adminIdOf, options.onEconomyChanged);
     done();
   }, { prefix: "/admin/api" });
 }

@@ -55,6 +55,9 @@ import { TerritorySeasonStore } from "./territory-seasons.js";
 import { registerFrontendRoutes } from "./frontend.js";
 import { AdminStore } from "./admin/admin-store.js";
 import { registerAdminRoutes } from "./admin/admin-routes.js";
+import { Warden } from "./warden/warden.js";
+import { parseBuildHashes, parseCerts } from "./warden/rules.js";
+import { WARDEN_TRANSFER_MESSAGES, registerWardenPlayerRoutes } from "./warden/warden-routes.js";
 import { gameSettings } from "./admin/game-settings.js";
 import { recordHttpResponse } from "./admin/stats.js";
 import { resolve } from "node:path";
@@ -333,6 +336,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   let authenticatedSocketCount = 0;
   const app = Fastify({ logger: false });
   const adminStore = new AdminStore(db, options.adminUserIds ?? config.adminUserIds);
+  const warden = new Warden(db, { packageName: config.wardenPackageName, certs: parseCerts(config.wardenSigningCerts), buildHashes: parseBuildHashes(config.wardenBuildHashes) });
   let adminSettingsTick: ReturnType<typeof setInterval> | undefined;
 
   app.addHook("onResponse", async (_request, reply) => {
@@ -535,6 +539,22 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       if (typeof sub === "string" && await adminStore.isAdmin(sub)) return;
     } catch { /* not signed in: treated as non-admin */ }
     return reply.code(503).send({ error: "MAINTENANCE", message: "The game is in maintenance. Please try again soon." });
+  });
+
+  // AI Warden: a banned player's gameplay writes are refused (reads, auth and the admin console stay open).
+  app.addHook("preHandler", async (request, reply) => {
+    if (request.method === "GET" || request.method === "HEAD" || request.method === "OPTIONS") return;
+    const path = request.url.split("?")[0];
+    if (path.startsWith("/auth/") || path.startsWith("/admin") || path === "/health") return;
+    let sub: unknown;
+    try {
+      const claims = await request.jwtVerify<{ sub?: unknown; role?: unknown; typ?: unknown }>();
+      if (claims.role === "admin") return;
+      sub = claims.sub;
+    } catch { return; /* unauthenticated: the route itself answers 401 */ }
+    if (typeof sub === "string" && await warden.statusOf(sub) === "banned") {
+      return reply.code(403).send({ error: "ACCOUNT_SUSPENDED", message: "This account is suspended." });
+    }
   });
 
   await app.register(swagger, {
@@ -919,7 +939,21 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   );
 
   await registerAuthRoutes(app, db, { adminGuard: adminStore });
-  registerAdminRoutes(app, db, adminStore, { setupToken: options.adminSetupToken === undefined ? config.adminSetupToken : options.adminSetupToken });
+  registerAdminRoutes(app, db, adminStore, {
+    setupToken: options.adminSetupToken === undefined ? config.adminSetupToken : options.adminSetupToken,
+    warden,
+    onEconomyChanged: (userId) => players.runExclusive(userId, async () => {
+      if (players.get(userId)) { await players.reloadEconomy(userId); pushPlayerState(userId); }
+    }),
+  });
+  registerWardenPlayerRoutes(app, warden);
+  if (config.wardenScanMinutes > 0) {
+    const wardenTimer = setInterval(() => {
+      warden.scan().catch((error: unknown) => log("warden_scan_failed", { message: error instanceof Error ? error.message : String(error) }));
+    }, config.wardenScanMinutes * 60_000);
+    wardenTimer.unref();
+    app.addHook("onClose", () => { clearInterval(wardenTimer); });
+  }
   /**
    * Admin free shop (t275u): the price is decided here, server-side, from the
    * authenticated user's UUID (env allowlist or admin_accounts). No client field can
@@ -1090,6 +1124,11 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
               socket.close(1013, "maintenance");
               return;
             }
+            if (await warden.statusOf(authenticatedUserId) === "banned") {
+              send(socket, { type: "error", code: "ACCOUNT_SUSPENDED" });
+              socket.close(1008, "suspended");
+              return;
+            }
             const pendingUnload = pendingPlayerUnloads.get(authenticatedUserId);
             if (pendingUnload) await pendingUnload;
             const state = await players.loadOrCreate(authenticatedUserId);
@@ -1130,6 +1169,14 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
             socket.close(1008, "invalid_token");
           }
           return;
+        }
+
+        if (userId && WARDEN_TRANSFER_MESSAGES.has(message.type)) {
+          const wardenStatus = await warden.statusOf(userId);
+          if (wardenStatus === "quarantined" || wardenStatus === "banned") {
+            send(socket, { type: "error", code: "QUARANTINED" });
+            return;
+          }
         }
 
         if (message.type === "move") {
