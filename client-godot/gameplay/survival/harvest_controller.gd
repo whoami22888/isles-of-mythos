@@ -158,6 +158,8 @@ func _impact(tool_id: String) -> void:
 	player.kick(0.5)
 	var node := target
 	if node.hit(float(tool["power"]), player.global_position):
+		# V3 tactile hit-stop on the heavy, final blow.
+		IslesArtDirection.hit_stop(get_tree())
 		_on_depleted(node, float(tool["yield"]))
 
 func _on_depleted(node: HarvestNode, tool_yield: float) -> void:
@@ -185,6 +187,7 @@ func _spawn_drops(node: HarvestNode, amount: int, credit: bool) -> void:
 		var drop: Node3D = _drop_scene(node.item_id).instantiate()
 		drop.scale = Vector3.ONE * 0.55
 		world.add_child(drop)
+		IslesArtDirection.apply(drop, -IslesArtDirection.sun_rays())
 		drop.global_position = origin
 		var angle := TAU * float(i) / float(maxi(amount, 1)) + randf() * 0.6
 		var land := origin + Vector3(cos(angle), 0.0, sin(angle)) * randf_range(0.6, 1.3)
@@ -242,6 +245,7 @@ func _sync_viewmodel(tool_id: String) -> void:
 				_viewmodel = packed.instantiate()
 				_viewmodel.name = "ToolViewmodel"
 				player.camera.add_child(_viewmodel)
+				IslesArtDirection.apply(_viewmodel, -IslesArtDirection.sun_rays())
 				_viewmodel_rest = Transform3D(Basis.from_euler(Vector3(0.15, 2.6, -0.35)).scaled(Vector3.ONE * 0.9), Vector3(0.42, -0.36, -0.62))
 				_viewmodel.transform = _viewmodel_rest
 				_set_no_shadow(_viewmodel)

@@ -60,6 +60,7 @@ func _ready() -> void:
 		body = packed.instantiate()
 		body.name = "Body"
 		add_child(body)
+		IslesArtDirection.apply(body, -IslesArtDirection.sun_rays())
 		_anim = _find_anim(body)
 		if _anim:
 			for clip in ["Idle", "Walk", "Run"]:

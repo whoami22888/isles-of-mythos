@@ -48,6 +48,9 @@ var _clock := 0.0
 var _capture := false
 var _finished := false
 var _storm := 0.32
+# V3 sun colour/energy; the direction stays the cinematic's own back-three-
+# quarter key (the V3 yaw put the sun straight behind the navy galleon and
+# turned the sea into glare in the deck shots).
 var _sun_rays := Vector3(0.46, -0.58, 0.34).normalized()
 var _shake := 0.0
 var _misses := 0
@@ -212,6 +215,8 @@ func _enter_impact() -> void:
 	_fire_button.visible = false
 	_say("Hit. She's smoking.")
 	_fire_broadside(true)
+	if not _capture:
+		IslesArtDirection.hit_stop(get_tree())
 
 func _enter_target() -> void:
 	_beat = Beat.TARGET
@@ -568,8 +573,8 @@ func _build_environment() -> void:
 	var sun := DirectionalLight3D.new()
 	sun.name = "Sun"
 	sun.basis = Basis.looking_at(_sun_rays, Vector3.UP)
-	sun.light_color = Color(1.0, 0.9, 0.72)
-	sun.light_energy = 1.45
+	sun.light_color = IslesArtDirection.SUN_COLOR
+	sun.light_energy = IslesArtDirection.SUN_ENERGY
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.directional_shadow_max_distance = 160.0
@@ -719,6 +724,7 @@ func _make_actor(parent: Node, actor_name: String, at: Vector3) -> Node3D:
 	if rig:
 		rig.name = "Rig"
 		actor.add_child(rig)
+		IslesArtDirection.apply(rig, -_sun_rays)
 	_fit_actor(actor, 1.72)
 	if actor_name == "Captain":
 		_add_blade(actor)
@@ -778,11 +784,11 @@ func _paint_actor(actor: Node3D, tint: Color) -> void:
 		if instance == null:
 			continue
 		for i in instance.get_surface_override_material_count():
-			var source := instance.get_active_material(i) as BaseMaterial3D
+			var source := instance.get_active_material(i)
 			if source == null:
 				continue
-			var mat := source.duplicate() as BaseMaterial3D
-			mat.albedo_color = source.albedo_color * tint
+			var mat := source.duplicate() as Material
+			IslesArtDirection.set_color(mat, IslesArtDirection.get_color(source) * tint)
 			instance.set_surface_override_material(i, mat)
 
 func _add_blade(actor: Node3D) -> void:
@@ -877,6 +883,7 @@ func _build_leviathan() -> void:
 		for mesh in _meshes(model):
 			if mesh is MeshInstance3D:
 				(mesh as MeshInstance3D).material_override = skin
+		IslesArtDirection.apply(model, -_sun_rays)
 
 func _build_ui() -> void:
 	var layer := CanvasLayer.new()
@@ -1180,16 +1187,16 @@ func _flash_actor(actor: Node3D) -> void:
 		if instance == null:
 			continue
 		for i in instance.get_surface_override_material_count():
-			var mat := instance.get_active_material(i) as BaseMaterial3D
+			var mat := instance.get_active_material(i)
 			if mat == null:
 				continue
 			if instance.get_surface_override_material(i) == null:
-				mat = mat.duplicate() as BaseMaterial3D
+				mat = mat.duplicate() as Material
 				instance.set_surface_override_material(i, mat)
-			var original: Color = mat.albedo_color
-			mat.albedo_color = Color(1.0, 0.85, 0.55)
+			var original: Color = IslesArtDirection.get_color(mat)
+			IslesArtDirection.set_color(mat, Color(1.0, 0.85, 0.55))
 			var tween := create_tween()
-			tween.tween_property(mat, "albedo_color", original, 0.25)
+			tween.tween_method(func(c: Color) -> void: IslesArtDirection.set_color(mat, c), Color(1.0, 0.85, 0.55), original, 0.25)
 
 func _spawn_boarder(index: int, hp: int) -> void:
 	if _enemy_ship == null or _player_ship == null or _player == null:
@@ -1209,6 +1216,7 @@ func _spawn_boarder(index: int, hp: int) -> void:
 	_boarders.append(boarder)
 
 func _fit_height(holder: Node3D, meters: float) -> Node3D:
+	IslesArtDirection.apply(holder, -_sun_rays)
 	var box := _merged_local_aabb(holder)
 	if box.size.y > 0.01:
 		holder.scale = holder.scale * (meters / box.size.y)

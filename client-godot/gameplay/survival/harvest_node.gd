@@ -165,6 +165,7 @@ func _spawn_stump() -> void:
 		return
 	_stump = packed.instantiate()
 	add_child(_stump)
+	IslesArtDirection.apply(_stump, -IslesArtDirection.sun_rays())
 	# Fit the cut stump to ~0.45 m tall and about the palm's trunk width,
 	# sitting on the ground (the source model's pivot is not at its base).
 	var box := AABB()
