@@ -29,6 +29,23 @@ func _initialize() -> void:
 		failures.append("ends on the Chapter 2 hook (got '%s')" % hud.objective)
 	if seen.size() != 8:
 		failures.append("8 steps completed (got %s)" % [seen])
+	# A camp that already exists (save/pose) must not leave a stale gather goal.
+	var scene2 = (load("res://gameplay/survival/survival_island.tscn") as PackedScene).instantiate()
+	root.add_child(scene2)
+	await create_timer(0.3).timeout
+	scene2.companion.interact()
+	scene2.companion.interact()
+	scene2.hud.set_count("wood", 9)
+	scene2.hud.set_count("stone", 2)
+	scene2.hud.set_count("fibre", 2)
+	scene2.camp.try_build()
+	scene2.camp.try_build()
+	scene2.hud.set_count("wood", 0)
+	scene2.hud.set_count("stone", 0)
+	scene2.hud.set_count("fibre", 0)
+	await create_timer(0.2).timeout
+	if not scene2.hud.objective.begins_with("Chapter 2"):
+		failures.append("built camp with spent resources -> Chapter 2 (got '%s')" % scene2.hud.objective)
 	if failures.is_empty():
 		print("OBJECTIVE_CHAIN_TEST PASS ", seen)
 		quit(0)

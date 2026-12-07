@@ -53,11 +53,21 @@ func _done(step: Dictionary) -> bool:
 		return hud.count(step["item"]) >= int(step["need"])
 	return false
 
+## Gathering steps are moot once a later build exists (resources were spent,
+## or the camp came from a save/pose), so the tracker never asks for 0/3 wood
+## beside a finished campfire.
+func _later_built(from: int) -> bool:
+	for i in range(from + 1, STEPS.size()):
+		var id: String = STEPS[i]["id"]
+		if (id == "campfire" or id == "lean_to") and _done(STEPS[i]):
+			return true
+	return false
+
 func _process(_delta: float) -> void:
 	if hud == null:
 		return
 	# Steps can complete out of order (e.g. wood gathered before the bond).
-	while index < STEPS.size() and _done(STEPS[index]):
+	while index < STEPS.size() and (_done(STEPS[index]) or _later_built(index)):
 		completed.emit(STEPS[index]["id"])
 		index += 1
 		if _audio and index > 0:
