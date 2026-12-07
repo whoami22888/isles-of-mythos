@@ -18,7 +18,7 @@ async function setup() {
   const headers = { authorization: `Bearer ${body.accessToken}` };
   const call = async (method: "GET" | "POST", url: string, payload?: object) => {
     const r = await app.inject({ method, url, headers, ...(payload ? { payload } : {}) });
-    return { status: r.statusCode, body: JSON.parse(r.body || "{}") };
+    return { status: r.statusCode, body: JSON.parse(r.body || "{}") as Record<string, unknown> };
   };
   const retention = new Retention(db, new Storefront(db));
   const close = async () => { await app.close(); await db.end(); };
@@ -41,7 +41,7 @@ describe("7-day login calendar", () => {
       const seventh = await t.db.query<{ item_id: string }>("SELECT item_id FROM player_cosmetics WHERE user_id=$1", [t.userId]);
       expect(seventh.rows.map((r) => r.item_id)).toContain("sail.tidewatch");
       expect(await t.retention.calendar(t.userId, day(10))).toMatchObject({ day: 1, claimedToday: false, cycle: 2 });
-      const pearls = (await t.db.query<{ pearls: string }>("SELECT pearls FROM player_profiles WHERE user_id=$1", [t.userId])).rows[0]!.pearls;
+      const pearls = (await t.db.query<{ pearls: string }>("SELECT pearls FROM player_profiles WHERE user_id=$1", [t.userId])).rows[0].pearls;
       expect(pearls).toBe(String(LOGIN_REWARDS.reduce((n, r) => n + (r.pearls ?? 0), 0)));
       // Each login day also gives Isles Pass XP; day 2's boost raises day 3+ XP while active.
       const pass = await new Storefront(t.db).pass(t.userId);

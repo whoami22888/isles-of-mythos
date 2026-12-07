@@ -48,17 +48,17 @@ export class Retention {
     return inTx(this.db, async (tx) => {
       const lock = await tx.query("SELECT 1 FROM player_profiles WHERE user_id=$1 FOR UPDATE", [userId]);
       if (!lock.rows[0]) throw new StoreError("PLAYER_NOT_FOUND", 404);
-      const ins = await tx.query(
+      const ins = await tx.query<{ calendar_day: number }>(
         "INSERT INTO login_calendar_claims(user_id,claim_day,calendar_day) SELECT $1,$2::date,(COALESCE((SELECT days_claimed FROM login_calendar WHERE user_id=$1),0) % 7) + 1 ON CONFLICT DO NOTHING RETURNING calendar_day",
         [userId, today],
       );
-      const day = ins.rows[0]?.calendar_day as number | undefined;
+      const day = ins.rows[0]?.calendar_day;
       if (!day) throw new StoreError("ALREADY_CLAIMED_TODAY", 409);
       await tx.query(
         "INSERT INTO login_calendar(user_id,days_claimed,last_claim_day) VALUES($1,1,$2::date) ON CONFLICT (user_id) DO UPDATE SET days_claimed=login_calendar.days_claimed+1, last_claim_day=$2::date",
         [userId, today],
       );
-      const reward = LOGIN_REWARDS[day - 1]!;
+      const reward = LOGIN_REWARDS[day - 1];
       await grantRewardInTx(tx, userId, reward, `login.day${day}`);
       const xp = await this.store.addPassXp(userId, `login:${today}`, PASS_XP.loginDay, tx);
       return { day, reward, passXp: xp.added };
@@ -95,7 +95,7 @@ export class Retention {
 export interface PushSender { send(userId: string, title: string, body: string): Promise<void> }
 export class LogPushSender implements PushSender {
   readonly sent: { userId: string; title: string; body: string }[] = [];
-  async send(userId: string, title: string, body: string): Promise<void> { this.sent.push({ userId, title, body }); }
+  send(userId: string, title: string, body: string): Promise<void> { this.sent.push({ userId, title, body }); return Promise.resolve(); }
 }
 export function plannedReminders(state: { claimedToday: boolean; boostsExpiringSoon: string[] }): { id: string; title: string; body: string }[] {
   const out: { id: string; title: string; body: string }[] = [];
