@@ -15,9 +15,14 @@ func _initialize() -> void:
 	scene._on_server_choices({"wreck_crystal": "keep"})
 	if crystal.value != "keep" or int(scene.silas_camp.raft_cost["wood"]) != 10 or not is_equal_approx(scene.companion.work_speed, 1.25):
 		failures.append("server keep replaces local shatter (value %s, wood %d)" % [crystal.value, int(scene.silas_camp.raft_cost["wood"])])
+	scene.objectives.index = scene.objectives.STEPS.size() - 1
 	scene._on_server_choices({})
 	if crystal.is_chosen():
 		failures.append("offline-only choice cleared when the server has none")
+	if int(scene.silas_camp.raft_cost["wood"]) != int(SilasCamp.RAFT_COST["wood"]) or not is_equal_approx(scene.companion.work_speed, 1.0) or scene.silas_camp.choice_beat != "":
+		failures.append("cleared choice restores default effects")
+	if str(scene.objectives.STEPS[scene.objectives.index]["id"]) != "crystal":
+		failures.append("objective rewound to the crystal (%d)" % scene.objectives.index)
 	var store: IslesStore = scene.store
 	var gold_before := store.gold
 	if not store.grant_local_reward({"gold": 300}, "chapter3:victory", true):
