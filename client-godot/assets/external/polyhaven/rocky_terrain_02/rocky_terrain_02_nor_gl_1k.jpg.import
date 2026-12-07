@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://clijsxq1ks37a"
-path="res://.godot/imported/sparse_grass_diff_1k.jpg-ca6fac6c45db0e9375b21dbf8339888b.ctex"
+uid="uid://vkbli2k13fi6"
+path="res://.godot/imported/rocky_terrain_02_nor_gl_1k.jpg-ae9aa73620dace6f825371148e107212.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/rebuild/polyhaven_ground/sparse_grass_diff_1k.jpg"
-dest_files=["res://.godot/imported/sparse_grass_diff_1k.jpg-ca6fac6c45db0e9375b21dbf8339888b.ctex"]
+source_file="res://assets/external/polyhaven/rocky_terrain_02/rocky_terrain_02_nor_gl_1k.jpg"
+dest_files=["res://.godot/imported/rocky_terrain_02_nor_gl_1k.jpg-ae9aa73620dace6f825371148e107212.ctex"]
 
 [params]
 

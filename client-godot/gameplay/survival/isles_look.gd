@@ -11,7 +11,7 @@ const WATER_SHADER := preload("res://shaders/isles/isles_water.gdshader")
 const SKY_SHADER := preload("res://shaders/isles/isles_sky.gdshader")
 const GRASS_SHADER := preload("res://shaders/isles/isles_grass.gdshader")
 const OUTLINE_SHADER := preload("res://shaders/isles/isles_outline.gdshader")
-const GROUND := "res://assets/rebuild/polyhaven_ground/"
+const GROUND := "res://assets/external/polyhaven/"
 
 var bay: Node3D
 var level: int = IslesQuality.Level.HIGH
@@ -78,8 +78,8 @@ func _apply_terrain() -> void:
 	_terrain_mat = ShaderMaterial.new()
 	_terrain_mat.shader = TERRAIN_SHADER
 	for pair in [["sand", "coast_sand_01"], ["grass", "sparse_grass"], ["rock", "rocky_terrain_02"]]:
-		_terrain_mat.set_shader_parameter(pair[0] + "_tex", load(GROUND + pair[1] + "_diff_1k.jpg"))
-		_terrain_mat.set_shader_parameter(pair[0] + "_nor", load(GROUND + pair[1] + "_nor_gl_1k.jpg"))
+		_terrain_mat.set_shader_parameter(pair[0] + "_tex", load(GROUND + pair[1] + "/" + pair[1] + "_diff_1k.jpg"))
+		_terrain_mat.set_shader_parameter(pair[0] + "_nor", load(GROUND + pair[1] + "/" + pair[1] + "_nor_gl_1k.jpg"))
 	_terrain_mat.set_shader_parameter("sea_level", bay.water_level())
 	var spots := PackedVector3Array()
 	for c in grass_clear:

@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://c4n43yjgrthkh"
-path="res://.godot/imported/rocky_terrain_02_diff_1k.jpg-0ab5ecf4f8f439d7863723850351df76.ctex"
+uid="uid://ctay0uqwv60p1"
+path="res://.godot/imported/coast_sand_01_nor_gl_1k.jpg-3e44eb7796b7ba5d19f06dabbbf469bd.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/rebuild/polyhaven_ground/rocky_terrain_02_diff_1k.jpg"
-dest_files=["res://.godot/imported/rocky_terrain_02_diff_1k.jpg-0ab5ecf4f8f439d7863723850351df76.ctex"]
+source_file="res://assets/external/polyhaven/coast_sand_01/coast_sand_01_nor_gl_1k.jpg"
+dest_files=["res://.godot/imported/coast_sand_01_nor_gl_1k.jpg-3e44eb7796b7ba5d19f06dabbbf469bd.ctex"]
 
 [params]
 
