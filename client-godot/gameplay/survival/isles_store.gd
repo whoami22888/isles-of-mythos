@@ -45,6 +45,7 @@ var play_prices: Dictionary = {}
 var _base_url := ""
 var _token := ""
 var _billing: Object = null
+var _granted_once: Dictionary = {}
 var _xp_sources: Dictionary = {}
 var _ads_day := ""
 
@@ -274,9 +275,14 @@ func add_pass_xp(source_key: String, xp: int) -> int:
 	return amount
 
 ## Offline reward grant (login calendar, quests). Live rewards are paid by the server.
-func grant_local_reward(reward: Dictionary, _source: String) -> void:
+## Offline reward. once = true pays a source a single time, even across sessions.
+func grant_local_reward(reward: Dictionary, source: String, once := false) -> bool:
 	if live:
-		return
+		return false
+	if once:
+		if _granted_once.has(source):
+			return false
+		_granted_once[source] = true
 	pearls += int(reward.get("pearls", 0))
 	if reward.has("cosmetic"):
 		owned[str(reward["cosmetic"])] = true
@@ -284,6 +290,7 @@ func grant_local_reward(reward: Dictionary, _source: String) -> void:
 		_grant_boost_local(str(reward["boost"]))
 	gold += int(reward.get("gold", 0))
 	_save_and_emit()
+	return true
 
 func claimable_count() -> int:
 	var n := 0
@@ -448,6 +455,7 @@ func load_local() -> void:
 	for k in cfg.get_value("pass", "claimed", []):
 		claimed[k] = true
 	_xp_sources = cfg.get_value("pass", "sources", {})
+	_granted_once = cfg.get_value("store", "granted_once", {})
 	boosts = cfg.get_value("store", "boosts", {})
 	_ads_day = str(cfg.get_value("store", "ads_day", ""))
 	ads_today = int(cfg.get_value("store", "ads_today", 0))
@@ -468,6 +476,7 @@ func save_local() -> void:
 	cfg.set_value("pass", "premium", premium)
 	cfg.set_value("pass", "claimed", claimed.keys())
 	cfg.set_value("pass", "sources", _xp_sources)
+	cfg.set_value("store", "granted_once", _granted_once)
 	cfg.save(save_path)
 
 func _save_and_emit() -> void:

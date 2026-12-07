@@ -154,6 +154,7 @@ func _ready() -> void:
 	retention.store = store
 	add_child(retention)
 	retention.changed.connect(_on_retention_changed)
+	retention.choices_loaded.connect(_on_server_choices)
 	retention.notice.connect(func(text: String) -> void:
 		if not is_instance_valid(_quests_panel):
 			hud.toast(text))
@@ -228,10 +229,14 @@ func open_quests(tab := "calendar") -> QuestsPanel:
 	if is_instance_valid(_quests_panel):
 		_quests_panel.show_tab(tab)
 		return _quests_panel
+	# Live progress changes on the server; fetch it fresh for CLAIM states.
+	retention.refresh()
 	_quests_panel = QuestsPanel.new()
 	_quests_panel.store = store
 	_quests_panel.retention = retention
 	_quests_panel.tab = tab
+	hud.overlay_open = true
+	_quests_panel.tree_exiting.connect(func() -> void: hud.overlay_open = false)
 	hud.add_child(_quests_panel)
 	return _quests_panel
 
@@ -271,6 +276,17 @@ func _build_crystal_choice() -> void:
 	var saved := str(retention.choices.get("wreck_crystal", ""))
 	if not saved.is_empty():
 		crystal.choose(saved, false)
+
+## Live: the server's choice wins over the device's offline save.
+func _on_server_choices(server_choices: Dictionary) -> void:
+	if crystal == null:
+		return
+	var server := str(server_choices.get("wreck_crystal", ""))
+	if not server.is_empty():
+		crystal.restore(server)
+	elif crystal.is_chosen():
+		crystal.reset()
+		retention.choices.erase("wreck_crystal")
 
 func _apply_crystal_choice(value: String) -> void:
 	silas_camp.raft_cost["wood"] = 6 if value == "shatter" else 10
@@ -800,6 +816,11 @@ func capture_pose(pose: String) -> void:
 			_bond_for_capture()
 			_place_facing(WRECK_LOCAL + Vector3(2.6, 0, -0.2), crystal.global_position, -0.35, false)
 			crystal.interact()
+		"crystal_shatter":
+			# Motion evidence: the shatter burst plays 0.5 s into the clip.
+			_bond_for_capture()
+			_place_facing(WRECK_LOCAL + Vector3(4.6, 0, -2.6), crystal.global_position, -0.3, false)
+			get_tree().create_timer(0.5).timeout.connect(func() -> void: crystal.choose("shatter"))
 		"go":
 			_bond_for_capture()
 			crystal.choose("keep", false)
