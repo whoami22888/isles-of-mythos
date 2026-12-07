@@ -172,6 +172,8 @@ func open_store(tab := "shop") -> StorePanel:
 	_store_panel = StorePanel.new()
 	_store_panel.store = store
 	_store_panel.tab = tab
+	hud.overlay_open = true
+	_store_panel.tree_exiting.connect(func() -> void: hud.overlay_open = false)
 	hud.add_child(_store_panel)
 	return _store_panel
 
@@ -339,6 +341,7 @@ func _build_wreck_and_companion() -> void:
 	companion.player = player
 	companion.hud = hud
 	companion.harvest = harvest
+	companion.haul_multiplier = func() -> int: return 2 if store.boost_active("haul_double") else 1
 	companion.height_at = player.height_at
 	harvest.companion = companion
 	var planks: Array[Node3D] = []

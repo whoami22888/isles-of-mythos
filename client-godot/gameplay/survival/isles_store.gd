@@ -156,11 +156,15 @@ func buy_cosmetic(item_id: String) -> void:
 		request_sender.call(HTTPClient.METHOD_POST, "/store/cosmetics/buy", {"itemId": item_id}, func(code: int, body: Variant) -> void:
 			if code == 200:
 				_apply_store_view(body.get("store", {}))
+				# The premium pass lives in /pass, not the store view.
+				refresh()
 				notice.emit("Unlocked!" if not body.get("adminFree", false) else "Unlocked (admin: free)")
 			else:
 				notice.emit(_error_text(body)))
 		return
 	var price := premium_pass_pearls() if item_id == "pass.premium" else int(cosmetic(item_id).get("pearls", 0))
+	if admin:
+		price = 0  # admin free-shop mode, same as the server
 	if item_id == "pass.premium":
 		if premium:
 			notice.emit("Already owned")
@@ -206,7 +210,7 @@ func claim_tier(tier: int, track: String) -> void:
 		request_sender.call(HTTPClient.METHOD_POST, "/pass/claim", {"tier": tier, "track": track}, func(code: int, body: Variant) -> void:
 			if code == 200:
 				refresh()
-				notice.emit(_reward_text(body.get("reward", {})))
+				notice.emit(reward_text(body.get("reward", {})))
 			else:
 				notice.emit(_error_text(body)))
 		return
@@ -220,7 +224,7 @@ func claim_tier(tier: int, track: String) -> void:
 		_grant_boost_local(str(reward["boost"]))
 	# Offline gold is paid by the island's own wallet (see survival_island).
 	reward_granted.emit(reward)
-	notice.emit(_reward_text(reward))
+	notice.emit(reward_text(reward))
 	_save_and_emit()
 
 ## Optional rewarded ad. Real ads need the AdMob plugin + Shane's AdMob IDs
@@ -277,6 +281,9 @@ func claimable_count() -> int:
 # --- Live ------------------------------------------------------------------
 
 func configure_live(base_url: String, token: String) -> void:
+	if token.is_empty() or token.contains("\n") or token.contains("\r"):
+		push_warning("IslesStore: refusing a malformed session token")
+		return
 	live = true
 	_base_url = base_url
 	_token = token
@@ -312,7 +319,8 @@ func refresh() -> void:
 func _apply_store_view(view: Variant) -> void:
 	if not view is Dictionary or view.is_empty():
 		return
-	pearls = int(str(view.get("pearls", "0")))
+	var raw_pearls: Variant = view.get("pearls", 0)
+	pearls = int(str(raw_pearls)) if raw_pearls != null and str(raw_pearls).is_valid_int() else 0
 	owned.clear()
 	for id in view.get("owned", []):
 		owned[id] = true
@@ -322,6 +330,8 @@ func _apply_store_view(view: Variant) -> void:
 		one_time[id] = true
 	boosts.clear()
 	for b in view.get("boosts", []):
+		if not b is Dictionary or not b.get("boostId") is String or not b.get("expiresAt") is String:
+			continue
 		boosts[b["boostId"]] = Time.get_unix_time_from_datetime_string(str(b["expiresAt"]).substr(0, 19))
 	ads_today = int(view.get("adsToday", 0))
 	admin = bool(view.get("admin", false))
@@ -452,7 +462,7 @@ func _save_and_emit() -> void:
 func _boost_name(boost_id: String) -> String:
 	return str(catalog.get("boosts", {}).get(boost_id, {}).get("name", boost_id))
 
-func _reward_text(reward: Variant) -> String:
+func reward_text(reward: Variant) -> String:
 	if not reward is Dictionary:
 		return "Claimed"
 	if reward.has("cosmetic"):
