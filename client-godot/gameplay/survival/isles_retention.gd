@@ -123,9 +123,13 @@ func claimable_quests() -> int:
 
 # --- Story choices ---------------------------------------------------------
 
+## Live choices whose write has not been confirmed yet (in flight or retrying).
+var pending_choices := {}
+
 func record_choice(choice_id: String, value: String) -> void:
 	choices[choice_id] = value
 	if live:
+		pending_choices[choice_id] = value
 		_post_choice(choice_id, value, 0)
 	_save_and_emit()
 
@@ -135,10 +139,12 @@ func record_choice(choice_id: String, value: String) -> void:
 func _post_choice(choice_id: String, value: String, attempt: int) -> void:
 	request_sender.call(HTTPClient.METHOD_POST, "/story/choice", {"choiceId": choice_id, "value": value}, func(code: int, _b: Variant) -> void:
 		if code == 200:
+			pending_choices.erase(choice_id)
 			return
 		if (code == 0 or code >= 500) and attempt < 4 and is_inside_tree():
 			get_tree().create_timer(choice_retry_seconds * pow(2.0, attempt)).timeout.connect(func() -> void: _post_choice(choice_id, value, attempt + 1))
 			return
+		pending_choices.erase(choice_id)
 		choice_failed.emit(choice_id, value)
 		refresh())
 
@@ -174,7 +180,12 @@ func refresh() -> void:
 			var server: Dictionary = body.get("choices", {}) if body.get("choices", {}) is Dictionary else {}
 			for k in server:
 				choices[k] = server[k]
-			choices_loaded.emit(server)
+			# A refresh racing a pending write must not clear that choice.
+			var view := server.duplicate()
+			for k in pending_choices:
+				if not view.has(k):
+					view[k] = pending_choices[k]
+			choices_loaded.emit(view)
 			changed.emit())
 
 func send_json(method: int, path: String, body: Variant) -> void:
@@ -253,6 +264,8 @@ var token_refresher: Callable
 
 func _send_http(method: int, path: String, body: Variant, done: Callable, retried := false) -> void:
 	var http := HTTPRequest.new()
+	# A stalled server must not hold the request forever (it then reports code 0).
+	http.timeout = 15.0
 	add_child(http)
 	http.request_completed.connect(func(_r: int, code: int, _h: PackedStringArray, raw: PackedByteArray) -> void:
 		var parsed = JSON.parse_string(raw.get_string_from_utf8()) if raw.size() > 0 else {}

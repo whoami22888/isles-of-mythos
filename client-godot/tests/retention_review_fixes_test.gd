@@ -51,6 +51,16 @@ func _initialize() -> void:
 	await create_timer(0.3).timeout
 	if posts.count("/story/choice") != 2:
 		failures.append("choice write retried after 503 (%s)" % [posts])
+	# A refresh while a choice write is pending keeps the choice.
+	scene.retention.request_sender = func(_m: int, path: String, _b: Variant, done: Callable) -> void:
+		if path == "/story/choices":
+			done.call(200, {"choices": {}})
+	scene.retention.pending_choices["wreck_crystal"] = "keep"
+	crystal.choose("keep", false)
+	scene.retention.refresh()
+	if not crystal.is_chosen() or crystal.value != "keep":
+		failures.append("pending choice survives a racing refresh")
+	scene.retention.pending_choices.clear()
 	# Live calendar history marks a returning player.
 	scene.retention.request_sender = func(_m: int, path: String, _b: Variant, done: Callable) -> void:
 		if path == "/login-calendar":
