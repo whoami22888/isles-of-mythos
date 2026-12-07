@@ -938,8 +938,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   };
   const storefrontRef: { current?: import("./storefront/store.js").Storefront } = {};
   // Daily quests also feed the Isles Pass (idempotent per objective per day).
-  registerDailyObjectiveRoutes(app, db, players, pushPlayerState, (userId, objectiveId, day) =>
-    storefrontRef.current?.addPassXp(userId, `daily:${day}:${objectiveId}`, PASS_XP.dailyObjective).then(() => undefined));
+  registerDailyObjectiveRoutes(app, db, players, pushPlayerState, (userId, objectiveId, day, tx) =>
+    storefrontRef.current?.addPassXp(userId, `daily:${day}:${objectiveId}`, PASS_XP.dailyObjective, tx).then(() => undefined));
   registerCitadelRoutes(app, db, players, bases, pushPlayerState);
   registerMythosCompanionRoutes(app, db, players, pushPlayerState);
   const storefront = registerStorefrontRoutes(app, db, players, adminStore, { onEconomyChanged: pushPlayerState });

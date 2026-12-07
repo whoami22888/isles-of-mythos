@@ -537,6 +537,8 @@ func set_token(token: String) -> void:
 
 func _send_http(method: int, path: String, body: Variant, done: Callable, retried := false) -> void:
 	var http := HTTPRequest.new()
+	# A stalled server must not hold the request forever (it then reports code 0).
+	http.timeout = 15.0
 	add_child(http)
 	http.request_completed.connect(func(_result: int, code: int, _headers: PackedStringArray, raw: PackedByteArray) -> void:
 		var parsed = JSON.parse_string(raw.get_string_from_utf8()) if raw.size() > 0 else {}
