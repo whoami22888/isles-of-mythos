@@ -20,10 +20,16 @@ plays Idle, Sword_Slash, Wave and Walk (36 frames each, 6.0 s total).
 - The lute prop stays hidden through every clip.
 - Free crew (red/tan) and UTC (navy/white) palettes read apart in motion.
 
-## Verdict (honest)
+## Verdict: FAIL against the cinematic floor (not admitted as premium final art)
 
-Pass for "pirates, not farmers": coats, tricorns/bandanas, sashes, boots and
-cutlasses/pistols read clearly in motion. Not at the reference's cinematic floor:
-the reference is a photoreal pre-rendered seascape, while this is a stylised
-low-poly mobile cast. Gap remains in lighting depth and material detail, not in
-silhouette or animation.
+Same standing as `CHAPTER3_P4.md`: this is WIP rebuild content, not a claim of parity.
+It replaces the previous live stand-ins (UMC `Farmer.glb` for Silas and the crew),
+which were the same low-poly CC0 tier, so no scene drops below what was already live.
+
+What improved: coats, tricorns/bandanas, sashes, boots and cutlasses/pistols read as
+pirates and privateers in motion; attacks finish; free crew and UTC read apart.
+
+Why it is below the reference: stylised low-poly kit characters with one palette
+atlas; no PBR detail, no close-up grooming; daylight beach lighting without the
+reference's depth. Closing the gap needs artist-made or licensed detailed
+characters; until then this cast stays WIP.
