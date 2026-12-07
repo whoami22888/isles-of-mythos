@@ -1,3 +1,4 @@
+import { gameSettings } from "../admin/game-settings.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool } from "pg";
 import { isGameplayAccessToken } from "../auth.js";
@@ -47,7 +48,8 @@ export function registerStorefrontRoutes(app: FastifyInstance, db: Pool, players
 
   app.get("/store/catalog", { schema: { tags: ["store"] }, config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, () => ({
     mode,
-    products: PLAY_PRODUCTS.map(({ productId, name, kind, audListPrice, pearls, cosmetics, premiumPass, gold }) => ({ productId, name, kind, audListPrice, pearls, cosmetics, premiumPass: !!premiumPass, gold: gold ?? 0 })),
+    // Admin console store.featuredOffersEnabled hides the one-time bundles (never the pass or pearls).
+    products: PLAY_PRODUCTS.filter((p) => gameSettings().store.featuredOffersEnabled || p.kind !== "one_time" || p.premiumPass).map(({ productId, name, kind, audListPrice, pearls, cosmetics, premiumPass, gold }) => ({ productId, name, kind, audListPrice, pearls, cosmetics, premiumPass: !!premiumPass, gold: gold ?? 0 })),
     ...catalogView(),
     ads: { placements: Object.entries(AD_PLACEMENTS).map(([placement, boostId]) => ({ placement, boostId, ...BOOSTS[boostId] })), dailyCap: AD_DAILY_CAP },
   }));
@@ -140,6 +142,7 @@ export function registerStorefrontRoutes(app: FastifyInstance, db: Pool, players
   }, async (request, reply) => {
     const userId = await verifyPlayer(request);
     if (!userId) return reply.code(401).send({ error: "UNAUTHORIZED" });
+    if (!gameSettings().store.adRewardsEnabled) return reply.code(503).send({ error: "AD_REWARDS_PAUSED" });
     if (mode !== "fake") return reply.code(403).send({ error: "AD_SSV_REQUIRED" });
     try {
       await players.ensureProfile(userId);
@@ -154,6 +157,8 @@ export function registerStorefrontRoutes(app: FastifyInstance, db: Pool, players
     let params: URLSearchParams | null;
     try { params = await ssv.verify(query); } catch { return reply.code(503).send({ error: "ADMOB_KEYS_UNAVAILABLE" }); }
     if (!params) return reply.code(400).send({ error: "INVALID_SIGNATURE" });
+    // A verified callback while paused is acknowledged but grants nothing (AdMob does not retry 200s).
+    if (!gameSettings().store.adRewardsEnabled) return { ok: false, paused: true };
     const userId = params.get("user_id") ?? "";
     const [placement = "", requestId = ""] = (params.get("custom_data") ?? "").split("|");
     if (!/^[0-9a-f-]{36}$/.test(userId) || !requestId) return reply.code(400).send({ error: "INVALID_CALLBACK" });

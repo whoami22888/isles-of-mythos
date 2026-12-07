@@ -6,6 +6,8 @@ import { collectPlayerStats, HAPPINESS_WEIGHTS } from "./stats.js";
 import { ADMIN_PAGE_CSS, ADMIN_PAGE_HTML, ADMIN_PAGE_JS } from "./admin-page.js";
 import type { Warden } from "../warden/warden.js";
 import { registerWardenAdminRoutes } from "../warden/warden-routes.js";
+import { AdminConsole, STORY_STEPS } from "./console.js";
+import { StoreError } from "../storefront/store.js";
 
 export interface AdminRouteOptions {
   /** One-time setup secret; null disables POST /admin/setup. */
@@ -155,6 +157,54 @@ export function registerAdminRoutes(app: FastifyInstance, db: Pool, store: Admin
       async (request) => ({ entries: await store.auditLog(request.query.limit ?? 100) }),
     );
     if (options.warden) registerWardenAdminRoutes(api, options.warden, adminIdOf, options.onEconomyChanged);
+    registerConsoleRoutes(api, new AdminConsole(db, store), adminIdOf, options.onEconomyChanged);
     done();
   }, { prefix: "/admin/api" });
+}
+
+const SEC = { tags: ["admin"], security: [{ bearerAuth: [] }] };
+const UID = { type: "object", required: ["userId"], properties: { userId: { type: "string", format: "uuid" } } };
+const ITEMS = { type: "object", maxProperties: 20, additionalProperties: { type: "integer" } };
+const ATTACH = { type: "object", additionalProperties: false, properties: { gold: { type: "integer", minimum: 0 }, pearls: { type: "integer", minimum: 0 }, items: ITEMS, cosmetic: { type: "string", maxLength: 64 } } };
+
+/** Player lookup / edit / story skip, mail and grants, devices, economy dashboard. */
+function registerConsoleRoutes(api: FastifyInstance, console: AdminConsole, adminIdOf: (r: FastifyRequest) => string, onEconomyChanged?: (userId: string) => Promise<void>): void {
+  const wrap = async <T>(reply: FastifyReply, work: () => Promise<T>) => {
+    try { return await work(); } catch (error) {
+      if (error instanceof StoreError) return reply.code(error.httpStatus).send({ error: error.code });
+      throw error;
+    }
+  };
+  api.get<{ Querystring: { q: string } }>("/players", {
+    schema: { ...SEC, querystring: { type: "object", additionalProperties: false, required: ["q"], properties: { q: { type: "string", minLength: 1, maxLength: 254 } } } },
+  }, async (request) => ({ players: await console.searchPlayers(request.query.q) }));
+  api.get<{ Params: { userId: string } }>("/players/:userId", { schema: { ...SEC, params: UID } },
+    (request, reply) => wrap(reply, () => console.player(request.params.userId)));
+  api.post<{ Params: { userId: string }; Body: { edit: Record<string, unknown>; reason: string } }>("/players/:userId/edit", {
+    schema: { ...SEC, params: UID, body: { type: "object", additionalProperties: false, required: ["edit", "reason"], properties: {
+      reason: { type: "string", minLength: 3, maxLength: 200 },
+      edit: { type: "object", additionalProperties: false, properties: {
+        gold: { type: "integer" }, pearls: { type: "integer" }, xp: { type: "integer" }, level: { type: "integer" }, passXp: { type: "integer" },
+        items: ITEMS, cosmetic: { type: "string", maxLength: 64 },
+      } },
+    } } },
+  }, (request, reply) => wrap(reply, async () => {
+    const result = await console.editPlayer(request.params.userId, adminIdOf(request), request.body.edit, request.body.reason);
+    await onEconomyChanged?.(request.params.userId);
+    return result;
+  }));
+  api.post<{ Params: { userId: string }; Body: { stepId: string | null } }>("/players/:userId/story", {
+    schema: { ...SEC, params: UID, body: { type: "object", additionalProperties: false, required: ["stepId"], properties: { stepId: { anyOf: [{ type: "string", enum: [...STORY_STEPS] }, { type: "null" }] } } } },
+  }, (request, reply) => wrap(reply, () => console.setStory(request.params.userId, adminIdOf(request), request.body.stepId)));
+  api.post<{ Body: { to?: string; subject: string; body: string; attachments?: Record<string, unknown>; expiresDays?: number } }>("/mail", {
+    schema: { ...SEC, body: { type: "object", additionalProperties: false, required: ["subject", "body"], properties: {
+      to: { type: "string", format: "uuid" }, subject: { type: "string", minLength: 1, maxLength: 80 }, body: { type: "string", minLength: 1, maxLength: 1000 },
+      attachments: ATTACH, expiresDays: { type: "integer", minimum: 1, maximum: 365 },
+    } } },
+  }, (request, reply) => wrap(reply, () => console.sendMail(adminIdOf(request), request.body.to ?? null, request.body.subject, request.body.body, request.body.attachments ?? {}, request.body.expiresDays)));
+  api.get("/devices", { schema: SEC }, async (request) => ({ devices: await console.devices(adminIdOf(request)) }));
+  api.post<{ Params: { deviceId: string } }>("/devices/:deviceId/revoke", {
+    schema: { ...SEC, params: { type: "object", required: ["deviceId"], properties: { deviceId: { type: "string", format: "uuid" } } } },
+  }, (request, reply) => wrap(reply, () => console.revokeDevice(adminIdOf(request), request.params.deviceId)));
+  api.get("/economy", { schema: SEC }, async () => console.economy());
 }

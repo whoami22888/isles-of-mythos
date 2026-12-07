@@ -55,6 +55,7 @@ import { TerritorySeasonStore } from "./territory-seasons.js";
 import { registerFrontendRoutes } from "./frontend.js";
 import { AdminStore } from "./admin/admin-store.js";
 import { registerAdminRoutes } from "./admin/admin-routes.js";
+import { registerMailRoutes } from "./admin/mail-routes.js";
 import { Warden } from "./warden/warden.js";
 import { parseBuildHashes, parseCerts } from "./warden/rules.js";
 import { WARDEN_TRANSFER_MESSAGES, registerWardenPlayerRoutes } from "./warden/warden-routes.js";
@@ -161,6 +162,8 @@ export interface BuildAppOptions {
   adminUserIds?: ReadonlySet<string>;
   /** One-time admin setup token override (tests). Defaults to config.adminSetupToken (ADMIN_SETUP_TOKEN). */
   adminSetupToken?: string | null;
+  /** Separate admin credential (tests); defaults to IOM_ADMIN_* env. */
+  adminCredential?: import("./config.js").AdminCredential | null;
 }
 
 export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyInstance> {
@@ -938,7 +941,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     },
   );
 
-  await registerAuthRoutes(app, db, { adminGuard: adminStore });
+  await registerAuthRoutes(app, db, { adminGuard: adminStore, ...(options.adminCredential !== undefined ? { adminCredential: options.adminCredential } : {}) });
   registerAdminRoutes(app, db, adminStore, {
     setupToken: options.adminSetupToken === undefined ? config.adminSetupToken : options.adminSetupToken,
     warden,
@@ -947,6 +950,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     }),
   });
   registerWardenPlayerRoutes(app, warden);
+  registerMailRoutes(app, db, players, adminStore, (userId) => pushPlayerState(userId));
   if (config.wardenScanMinutes > 0) {
     const wardenTimer = setInterval(() => {
       warden.scan().catch((error: unknown) => log("warden_scan_failed", { message: error instanceof Error ? error.message : String(error) }));

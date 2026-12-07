@@ -1,3 +1,4 @@
+import { gameSettings } from "../admin/game-settings.js";
 import type { Pool, PoolClient } from "pg";
 import { addGoldDoubloons, runEconomyMutation } from "../economy.js";
 import { PURCHASE_TOKEN_CONSUMED, PURCHASE_TOKEN_CONSUMED_MESSAGE, type BillingStore, type PlayPurchase } from "../economy/google_play_billing.js";
@@ -204,7 +205,8 @@ export class Storefront {
   async addPassXp(userId: string, sourceKey: string, xp: number, tx?: Tx): Promise<{ added: number; xp: number }> {
     const run = async (t: Tx) => {
       const boosted = await t.query("SELECT 1 FROM player_boosts WHERE user_id=$1 AND boost_id='pass_xp' AND expires_at>CURRENT_TIMESTAMP", [userId]);
-      const amount = boosted.rows[0] ? Math.round(xp * 1.5) : xp;
+      // Live pass-XP events (admin console store.passXpMultiplier) stack with the boost.
+      const amount = Math.round(xp * (boosted.rows[0] ? 1.5 : 1) * gameSettings().store.passXpMultiplier);
       const ins = await t.query("INSERT INTO pass_xp_events(user_id,season_id,source_key,xp) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING", [userId, PASS_SEASON, sourceKey, amount]);
       const added = (ins.rowCount ?? 0) > 0 ? amount : 0;
       const { rows } = await t.query<{ xp: number }>(

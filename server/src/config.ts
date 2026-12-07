@@ -52,6 +52,22 @@ function parseCorsOrigin(value: string | undefined, environment: "development" |
   return DEFAULT_CORS_ORIGIN;
 }
 
+/**
+ * The separate admin credential (Phase 3): a login name and an Argon2id hash,
+ * from env / secrets only, bound to one existing user id. Incomplete or
+ * malformed values disable it (the DB admin flow still works).
+ */
+export interface AdminCredential { login: string; passwordHash: string; userId: string }
+function parseAdminCredential(login: string | undefined, hash: string | undefined, userId: string | undefined): AdminCredential | null {
+  const name = (login ?? "").trim().toLowerCase();
+  const id = (userId ?? "").trim().toLowerCase();
+  if (!name || !hash || !id) return null;
+  if (!/^[a-z0-9_.@-]{3,64}$/.test(name) || !hash.startsWith("$argon2id$") || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)) {
+    throw new Error("IOM_ADMIN_LOGIN / IOM_ADMIN_PASSWORD_HASH (argon2id) / IOM_ADMIN_USER_ID are malformed");
+  }
+  return { login: name, passwordHash: hash, userId: id };
+}
+
 function parseAdminUserIds(value: string | undefined): ReadonlySet<string> {
   const ids = new Set<string>();
   for (const raw of (value ?? "").split(",")) {
@@ -92,7 +108,11 @@ export const config = {
   corsOrigin: parseCorsOrigin(process.env.CORS_ORIGIN, environment),
   databasePoolMax: parseDatabasePoolMax(process.env.DB_POOL_MAX),
   websocketMaxPayloadBytes: 64 * 1024,
-  adminUserIds: parseAdminUserIds(process.env.ADMIN_USER_IDS),
+  adminUserIds: new Set([
+    ...parseAdminUserIds(process.env.ADMIN_USER_IDS),
+    ...(process.env.IOM_ADMIN_USER_ID ? parseAdminUserIds(process.env.IOM_ADMIN_USER_ID) : []),
+  ]) as ReadonlySet<string>,
+  adminCredential: parseAdminCredential(process.env.IOM_ADMIN_LOGIN, process.env.IOM_ADMIN_PASSWORD_HASH, process.env.IOM_ADMIN_USER_ID),
   // One-time admin setup secret (t275u). Never has a default; unset or shorter than
   // 32 characters disables POST /admin/setup entirely.
   adminSetupToken: parseAdminSetupToken(process.env.ADMIN_SETUP_TOKEN),
