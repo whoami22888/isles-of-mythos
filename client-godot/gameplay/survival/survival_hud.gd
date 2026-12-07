@@ -285,7 +285,7 @@ func _input(event: InputEvent) -> void:
 		if event.pressed:
 			if _press_at(event.position, event.index):
 				get_viewport().set_input_as_handled()
-			elif event.position.x > view.x * 0.38 and _look_index == -2:
+			elif event.position.x > view.x * joystick.anchor_right and _look_index == -2:
 				_look_index = event.index
 				_look_last = event.position
 		else:
