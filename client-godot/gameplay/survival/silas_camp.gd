@@ -3,7 +3,7 @@ extends Node3D
 ## Chapter 2 "The Stranger's Fire" (V3 Act 1 beat: meet Silas, learn of the
 ## UTC privateers and dark-binding crystals, build a raft). The smoke column
 ## appears once the player's own camp is finished; following it up the
-## plateau leads to Silas (CC0 Quaternius UMC "Farmer"), his fire and a
+## plateau leads to Silas (CC0 Quaternius Pirate Kit captain, see pirate_cast.gd), his fire and a
 ## half-built log raft. TALK plays the conversation (tap to advance);
 ## bringing raft timber and rope finishes the raft and a privateer sail
 ## appears offshore as the Chapter 3 hook.
@@ -81,10 +81,10 @@ func build(spot: Vector3) -> void:
 	_kit(self, "bedroll.glb", 0.22, Vector3(-2.4, 0, -0.9), 0.6)
 	_kit(self, "box-open.glb", 0.6, Vector3(1.6, 0, -1.4), -0.4)
 	_pirate(self, "Prop_Barrel.glb", 0.9, Vector3(2.2, 0, -0.6), 0.2)
-	silas = (load(UMC + "Farmer.glb") as PackedScene).instantiate()
+	# A real pirate: Pirate Kit captain (tricorn, coat, sash, cutlass, parrot).
+	silas = IslesPirateCast.spawn("silas", 1.72)
 	silas.name = "Silas"
 	add_child(silas)
-	silas.scale = Vector3.ONE * (1.72 / maxf(camp.model_height(silas), 0.01))
 	silas.position = Vector3(1.0, 0, 1.0)
 	IslesArtDirection.apply(silas, -IslesArtDirection.sun_rays())
 	_anim = _find_anim(silas)
