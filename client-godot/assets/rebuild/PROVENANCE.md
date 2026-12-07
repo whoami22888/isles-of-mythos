@@ -173,6 +173,9 @@ upstream catalogue MD5, which matched for all six files) and checked by
 | `kenney_pirate/cannon.glb` | `b2ea71475fa52de312a0fe3fb9085e1a3f83f9e6bb167668fb62f71383cbc41a` | `Models/GLB format/cannon.glb` |
 | `kenney_pirate/cannon-ball.glb` | `8d60d9f56df1bf118d3c589bc14a1b37d21b7834ecb9541b7840a4e8200797e6` | `Models/GLB format/cannon-ball.glb` |
 | `kenney_pirate/boat-row-small.glb` | `846d9b17a73f80e03f7201d3bf0ad1b1bbb49e114b99697740d3426e4f42482d` | `Models/GLB format/boat-row-small.glb` |
+| `kenney_pirate/bottle.glb` | `b59ff617014ace27dacf2909bba94f3ad3a9a9d1660c6ae4d468b5e8561637ae` | `Models/GLB format/bottle.glb` (Chapter 4 message in a bottle) |
+| `kenney_pirate/structure-platform-dock.glb` | `bf64343d37b5570cb78cf0918e3eeb98f96f9b2c69b3f16d103c61ebc8f063f7` | `Models/GLB format/structure-platform-dock.glb` (Chapter 4 outpost dock) |
+| `kenney_pirate/tower-complete-small.glb` | `0932848a81ecf78c6dcfd1f54440ff802e024cd744ef255aaf0c05d05a7d8699` | `Models/GLB format/tower-complete-small.glb` (Chapter 4 watchtower) |
 | `kenney_pirate/flag-high.glb` | `a82a944b7bf57a1329e4595fde4d076f3ac8bb650b6d212d47791ec90cb4f47a` | `Models/GLB format/flag-high.glb` |
 | `kenney_pirate/mast-ropes.glb` | `ad2bd14acacd3f4901177d8b13bcc6158f558e8c1959b6e19576e17ea8b10570` | `Models/GLB format/mast-ropes.glb` |
 | `kenney_pirate/Textures/colormap.png` | `451e1d7a53b8e76f4b2ee58742e241509fee5f82cf2cee6e3f7aca86ba718abe` | `Models/GLB format/Textures/colormap.png` |

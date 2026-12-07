@@ -4,7 +4,7 @@ import { buildApp } from "../app.js";
 import { createDbPool } from "../db.js";
 import { PlayerStore } from "../player.js";
 import { Storefront } from "../storefront/store.js";
-import { CAMP_RECIPES, FIBRE, HAUL, LIVE_VICTORY_REWARD_ENABLED, MIN_BATTLE_SECONDS, STONE, Survival, WOOD } from "./survival.js";
+import { CAMP_RECIPES, FIBRE, HAUL, LIVE_VICTORY_REWARD_ENABLED, MIN_BATTLE_SECONDS, STONE, Survival, VOYAGES, WOOD, buildCost, voyageStars, weekStart } from "./survival.js";
 
 interface RouteBody {
   error?: string;
@@ -137,5 +137,79 @@ describe("live survival progress", () => {
       expect(progress.choice).toBe("shatter");
       expect((await t.app.inject({ method: "GET", url: "/survival/progress" })).statusCode).toBe(401);
     } finally { await t.close(); }
+  });
+
+  it("runs Chapter 4: the rescue choice gates the step, prices the outpost and times the rescue", async () => {
+    const t = await setup();
+    try {
+      const at = (s: number) => new Date(Date.UTC(2026, 11, 8, 1) + s * 1000);
+      // Chapters 1-3 done (covered above).
+      for (const step of ["wreck", "feed", "crystal", "campfire", "lean_to", "smoke", "talk", "deliver", "launch", "reef", "privateer"]) {
+        await t.db.query("INSERT INTO survival_chapter_steps(user_id,step_id,completed_at) VALUES($1,$2,$3)", [t.userId, step, at(0)]);
+      }
+      await t.give({ [WOOD]: 30, [STONE]: 12, [FIBRE]: 4 });
+      await expect(t.survival.completeStep(t.userId, "rescue_first", at(1))).rejects.toThrow("STEP_OUT_OF_ORDER");
+      await expect(t.survival.build(t.userId, "dock", 0, 0, 0, at(1))).rejects.toThrow("STEP_OUT_OF_ORDER");
+      await t.survival.completeStep(t.userId, "bottle", at(2));
+      await expect(t.survival.completeStep(t.userId, "rescue_first", at(3))).rejects.toThrow("CHOICE_REQUIRED");
+      expect((await t.call("POST", "/story/choice", { choiceId: "rescue_first", value: "pirate" })).status).toBe(400);
+      expect((await t.call("POST", "/story/choice", { choiceId: "rescue_first", value: "tobias" })).status).toBe(200);
+      await t.survival.completeStep(t.userId, "rescue_first", at(4));
+      // Tobias the shipwright saves a quarter of the outpost timber.
+      expect(buildCost("dock", "tobias")).toEqual({ [WOOD]: 8, [STONE]: 4 });
+      expect(buildCost("dock", "wren")).toEqual(CAMP_RECIPES.dock);
+      expect(buildCost("campfire", "tobias")).toEqual(CAMP_RECIPES.campfire);
+      await t.survival.build(t.userId, "dock", 2, 2, 0, at(10));
+      expect((await t.inventory())[WOOD]).toBe(30 - 8);
+      await expect(t.survival.completeStep(t.userId, "castaways", at(10 + 30))).rejects.toThrow("RESCUE_TOO_SHORT");
+      await t.survival.completeStep(t.userId, "castaways", at(10 + 60));
+      await expect(t.survival.completeStep(t.userId, "gull_rock", at(70 + 5))).rejects.toThrow("BATTLE_TOO_SHORT");
+      await t.survival.completeStep(t.userId, "gull_rock", at(70 + 40));
+      await expect(t.survival.build(t.userId, "watchtower", 3, 3, 0, at(120))).rejects.toThrow("STEP_OUT_OF_ORDER");
+      await t.survival.completeStep(t.userId, "muster", at(121));
+      await t.survival.build(t.userId, "watchtower", 3, 3, 0, at(122));
+      const inv = await t.inventory();
+      expect(inv[WOOD]).toBe(30 - 8 - 9);
+      expect(inv[STONE]).toBe(12 - 4 - 6);
+      const progress = (await t.call("GET", "/survival/progress")).body;
+      expect(progress.steps).toEqual(expect.arrayContaining(["bottle", "rescue_first", "dock", "castaways", "gull_rock", "muster", "watchtower"]));
+    } finally { await t.close(); }
+  });
+
+  it("records Gull Rock voyages: server stars, a floor, a weekly board and the 3-star sail once", async () => {
+    const t = await setup();
+    const u = await setup();
+    try {
+      const now = new Date(Date.UTC(2026, 11, 9, 3));
+      expect(weekStart(now)).toBe("2026-12-07");
+      expect([voyageStars("gull_rock", 60), voyageStars("gull_rock", 120), voyageStars("gull_rock", 200)]).toEqual([3, 2, 1]);
+      await expect(t.survival.recordVoyage(t.userId, "gull_rock", 100, now)).rejects.toThrow("STEP_OUT_OF_ORDER");
+      for (const p of [t, u]) {
+        await p.db.query("INSERT INTO survival_chapter_steps(user_id,step_id,completed_at) VALUES($1,'castaways',$2)", [p.userId, now]);
+      }
+      await expect(t.survival.recordVoyage(t.userId, "gull_rock", VOYAGES.gull_rock.minSeconds - 1, now)).rejects.toThrow("RUN_TOO_FAST");
+      await expect(t.survival.recordVoyage(t.userId, "kraken", 100, now)).rejects.toThrow("UNKNOWN_VOYAGE");
+      // The client cannot claim stars: the server derives them from the time.
+      const slow = await t.call("POST", "/survival/voyage", { voyageId: "gull_rock", seconds: 140, stars: 3 });
+      expect(slow.body).toMatchObject({ stars: 2, cosmeticGranted: false });
+      const fast = await t.survival.recordVoyage(t.userId, "gull_rock", 80, now);
+      expect(fast).toMatchObject({ stars: 3, cosmeticGranted: true, best: { seconds: 80, stars: 3 } });
+      const again = await t.survival.recordVoyage(t.userId, "gull_rock", 70, now);
+      expect(again).toMatchObject({ cosmeticGranted: false, best: { seconds: 70, runs: 3 } });
+      const owned = await t.db.query("SELECT 1 FROM player_cosmetics WHERE user_id=$1 AND item_id='sail.gullrock_gold'", [t.userId]);
+      expect(owned.rowCount).toBe(1);
+      const runs = await t.db.query("SELECT seconds FROM survival_voyage_runs WHERE user_id=$1", [t.userId]);
+      expect(runs.rowCount).toBe(3);
+      await u.survival.recordVoyage(u.userId, "gull_rock", 100, now);
+      const board = await t.survival.voyageBoard("gull_rock", now, 500);
+      const mine = board.entries.findIndex((e) => e.seconds === 70);
+      const theirs = board.entries.findIndex((e) => e.seconds === 100);
+      expect(mine).toBeGreaterThanOrEqual(0);
+      expect(theirs).toBeGreaterThan(mine);
+      // A hidden (Warden-flagged) record stays as evidence but leaves the board.
+      await t.db.query("UPDATE survival_voyage_records SET hidden=true WHERE user_id=$1", [t.userId]);
+      const after = await t.survival.voyageBoard("gull_rock", now, 500);
+      expect(after.entries.length).toBe(board.entries.length - 1);
+    } finally { await t.close(); await u.close(); }
   });
 });
