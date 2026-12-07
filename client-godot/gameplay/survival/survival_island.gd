@@ -33,6 +33,8 @@ var companion: TidePuck
 var camp: CampBuilder
 var objectives: ObjectiveTracker
 var silas_camp: SilasCamp
+var look: IslesLook
+var quality: int = IslesQuality.Level.HIGH
 ## Chapter 2: Silas's camp on the inland plateau (bay-local).
 const SILAS_LOCAL := Vector3(20.0, 0.0, 19.0)
 var _wreck_hint_done := false
@@ -113,6 +115,17 @@ func _ready() -> void:
 	silas_camp.height_at = camp.height_at
 	add_child(silas_camp)
 	silas_camp.build(_height_local(SILAS_LOCAL))
+	quality = IslesQuality.load_level()
+	look = IslesLook.new()
+	look.name = "IslesLook"
+	look.grass_clear = [[SILAS_LOCAL, 4.0]]
+	add_child(look)
+	look.apply(bay, quality)
+	for root in [player.body, companion._model, silas_camp.silas]:
+		if root:
+			look.outline(root)
+	hud.top_buttons.append({"id": "quality", "label": "GFX " + IslesQuality.label(quality)})
+	hud.top_button_pressed.connect(_on_top_button)
 	harvest.interactables.append(silas_camp)
 	objectives = ObjectiveTracker.new()
 	objectives.name = "Objectives"
@@ -129,6 +142,17 @@ func _ready() -> void:
 		_start_session()
 	hud.subtitle("The Leviathan took the Mythos Wake.\nBut the sea hasn't claimed me yet.", 5.0)
 	harvest.node_depleted.connect(_on_first_harvest)
+
+func _on_top_button(id: String) -> void:
+	match id:
+		"quality":
+			quality = IslesQuality.Level.LOW if quality == IslesQuality.Level.HIGH else IslesQuality.Level.HIGH
+			IslesQuality.save_level(quality)
+			look.set_quality(quality)
+			for b in hud.top_buttons:
+				if b["id"] == "quality":
+					b["label"] = "GFX " + IslesQuality.label(quality)
+			hud.toast("Graphics: " + IslesQuality.label(quality))
 
 func _tune_bay() -> void:
 	for camera_name in ["gameplay_camera", "cinematic_camera"]:

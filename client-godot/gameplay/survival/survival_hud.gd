@@ -13,6 +13,8 @@ signal view_toggled
 signal auto_work_toggled(enabled: bool)
 signal camp_requested
 signal build_pressed
+## Top-right menu buttons (quality, shop, pass, daily...).
+signal top_button_pressed(id: String)
 
 const ITEMS := [
 	["wood", "Wood", Color("#d9a35b")],
@@ -36,6 +38,8 @@ var show_build := false
 ## Current chapter goal (ObjectiveTracker) and chapter progress 0..1.
 var objective := ""
 var objective_progress := 0.0
+## [{"id": String, "label": String, "badge": bool}] drawn right-to-left.
+var top_buttons: Array = []
 var objective_chapter := "CHAPTER 1 · WASHED ASHORE"
 var build_enabled := false
 var build_value := "BUILD"
@@ -233,8 +237,19 @@ func _camp_rect() -> Rect2:
 	var view := get_viewport_rect().size
 	return Rect2(view.x - 190, 14, 172, 48)
 
+func _top_rect(i: int) -> Rect2:
+	var view := get_viewport_rect().size
+	return Rect2(view.x - 18 - (i + 1) * 94, 70 if show_camp else 16, 86, 38)
+
 func _draw() -> void:
 	var view := get_viewport_rect().size
+	for i in top_buttons.size():
+		var r := _top_rect(i)
+		draw_rect(r, Color(0.08, 0.06, 0.04, 0.68))
+		draw_rect(r, Color(1, 0.85, 0.55, 0.55), false, 1.5)
+		_draw_centered(str(top_buttons[i]["label"]), r.get_center(), 15, Color("#f1e4c8"))
+		if top_buttons[i].get("badge", false):
+			draw_circle(r.position + Vector2(r.size.x - 4, 4), 6, Color("#e63946"))
 	if first_person:
 		draw_circle(view * 0.5, 3.5, Color(1, 1, 1, 0.85))
 		draw_arc(view * 0.5, 9.0, 0, TAU, 24, Color(0, 0, 0, 0.35), 2.0)
@@ -297,6 +312,10 @@ func _press_at(point: Vector2, index: int) -> bool:
 	if show_build and point.distance_to(_build_center()) <= 50:
 		build_pressed.emit()
 		return true
+	for i in top_buttons.size():
+		if _top_rect(i).has_point(point):
+			top_button_pressed.emit(str(top_buttons[i]["id"]))
+			return true
 	if show_camp and _camp_rect().has_point(point):
 		camp_requested.emit()
 		return true

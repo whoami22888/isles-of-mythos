@@ -725,6 +725,7 @@ func _make_actor(parent: Node, actor_name: String, at: Vector3) -> Node3D:
 		rig.name = "Rig"
 		actor.add_child(rig)
 		IslesArtDirection.apply(rig, -_sun_rays)
+		IslesLook.add_outline(rig)
 	_fit_actor(actor, 1.72)
 	if actor_name == "Captain":
 		_add_blade(actor)
