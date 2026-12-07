@@ -13,6 +13,7 @@ Required production variables:
 - ENVIRONMENT=production (required explicitly; the server refuses to start when NODE_ENV=production and ENVIRONMENT is unset)
 - REDIS_URL (required in production; Compose sets it to the bundled `redis` service)
 - ADMIN_USER_IDS (optional; comma-separated admin UUIDs, empty by default)
+- ADMIN_SETUP_TOKEN (optional; one-time admin setup secret, 32+ random characters, no default. Set it, create the admin at /admin, then remove it. See docs/admin/ADMIN_CONSOLE.md)
 - CORS_ORIGIN
 - PUBLIC_DOMAIN
 - ACME_EMAIL

@@ -1,4 +1,5 @@
 import { randomInt } from "node:crypto";
+import { gameSettings } from "./admin/game-settings.js";
 import type { Pool, PoolClient } from "pg";
 import { applyInventoryDelta, cloneInventory, parseGoldDoubloons } from "./economy.js";
 
@@ -143,7 +144,10 @@ export class WorldEventCoordinator {
       await client.query("SELECT pg_advisory_xact_lock(15015)");
       const latest=await client.query<{created_at:Date}>("SELECT created_at FROM world_events ORDER BY created_at DESC LIMIT 1");
       const last=latest.rows[0]?.created_at?.getTime()??0;
-      if(Date.now()-last>=SPAWN_INTERVAL_MS){
+      // Admin game settings: worldEvents.enabled / spawnIntervalMinutes (validated 1-240; default 10 = SPAWN_INTERVAL_MS).
+      const eventSettings=gameSettings().worldEvents;
+      const spawnIntervalMs=eventSettings.spawnIntervalMinutes===10?SPAWN_INTERVAL_MS:eventSettings.spawnIntervalMinutes*60_000;
+      if(eventSettings.enabled&&Date.now()-last>=spawnIntervalMs){
         const type=EVENT_TYPES[randomInt(0,EVENT_TYPES.length)];
         const x=randomInt(-500,501),y=randomInt(-500,501);
         const duration=durationFor(type),health=bossHealth(type);

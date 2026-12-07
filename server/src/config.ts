@@ -13,6 +13,11 @@ function parsePort(value: string | undefined): number {
   return port;
 }
 
+function parseAdminSetupToken(value: string | undefined): string | null {
+  const token = value?.trim() ?? "";
+  return token.length >= 32 ? token : null;
+}
+
 function parseDatabasePoolMax(value: string | undefined): number {
   if (value === undefined || value.trim() === "") return DEFAULT_DATABASE_POOL_MAX;
   const max = Number(value);
@@ -88,4 +93,7 @@ export const config = {
   databasePoolMax: parseDatabasePoolMax(process.env.DB_POOL_MAX),
   websocketMaxPayloadBytes: 64 * 1024,
   adminUserIds: parseAdminUserIds(process.env.ADMIN_USER_IDS),
+  // One-time admin setup secret (t275u). Never has a default; unset or shorter than
+  // 32 characters disables POST /admin/setup entirely.
+  adminSetupToken: parseAdminSetupToken(process.env.ADMIN_SETUP_TOKEN),
 } as const;

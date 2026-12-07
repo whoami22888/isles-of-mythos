@@ -76,6 +76,7 @@ services:
       SERVER_HOST: 0.0.0.0
       SERVER_PORT: 3000
       ADMIN_USER_IDS: ${ADMIN_USER_IDS:-}
+      ADMIN_SETUP_TOKEN: ${ADMIN_SETUP_TOKEN:-}
     depends_on:
       migrate:
         condition: service_completed_successfully
