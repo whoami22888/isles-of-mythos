@@ -36,6 +36,8 @@ var _sample_count: int = 0
 var _evaluation_elapsed: float = 0.0
 var _stable_seconds: float = 0.0
 var _current_scale: float = 1.0
+## Upper bound chosen by the player's graphics preset (Low caps the render scale).
+var _scale_ceiling: float = MAX_SCALE
 
 var _last_rolling_fps: float = 0.0
 var _last_average_frame_ms: float = 0.0
@@ -187,8 +189,21 @@ func apply_metrics_sample(rolling_fps: float, average_frame_ms: float, elapsed_s
 	_set_scale(next_state.x)
 
 
+## Graphics preset hook: caps adaptive scaling and applies the cap at once.
+func set_scale_ceiling(value: float) -> void:
+	_scale_ceiling = clampf(value, MIN_SCALE, MAX_SCALE)
+	if _viewport == null:
+		_viewport = get_viewport()
+	_stable_seconds = 0.0
+	_set_scale(_scale_ceiling)
+
+
+func get_scale_ceiling() -> float:
+	return _scale_ceiling
+
+
 func _set_scale(value: float) -> void:
-	var next_scale := clampf(value, MIN_SCALE, MAX_SCALE)
+	var next_scale := clampf(value, MIN_SCALE, minf(MAX_SCALE, _scale_ceiling))
 	if is_equal_approx(next_scale, _current_scale):
 		return
 	_current_scale = next_scale

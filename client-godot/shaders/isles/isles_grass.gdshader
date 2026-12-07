@@ -26,9 +26,10 @@ void vertex() {
 }
 
 void fragment() {
-	float width = 1.0 - UV.y;
+	// UV.y = 1 at the root, 0 at the tip: full width at the ground, tapering to a point.
+	float width = UV.y;
 	float edge = abs(UV.x - 0.5) * 2.0;
-	float blade = step(edge, pow(width, 1.4));
+	float blade = step(edge, pow(width, 0.75));
 	float dist = length(VERTEX);
 	float fade = 1.0 - smoothstep(fade_start, fade_end, dist);
 	// Ordered dither for the fade so it stays opaque (cheap on Mobile).

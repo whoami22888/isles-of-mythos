@@ -14,8 +14,8 @@ uniform sampler2D rock_tex : source_color, filter_linear_mipmap_anisotropic, rep
 uniform sampler2D rock_nor : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform vec4 sand_color : source_color = vec4(0.94, 0.82, 0.58, 1.0);
 uniform vec4 wet_sand_color : source_color = vec4(0.70, 0.58, 0.40, 1.0);
-uniform vec4 grass_color : source_color = vec4(0.27, 0.46, 0.15, 1.0);
-uniform vec4 grass_dry_color : source_color = vec4(0.50, 0.53, 0.24, 1.0);
+uniform vec4 grass_color : source_color = vec4(0.21, 0.37, 0.12, 1.0);
+uniform vec4 grass_dry_color : source_color = vec4(0.45, 0.47, 0.21, 1.0);
 uniform vec4 rock_color : source_color = vec4(0.56, 0.50, 0.44, 1.0);
 uniform float sea_level = -0.35;
 uniform float tex_scale = 0.22;
@@ -57,7 +57,10 @@ void fragment() {
 	float d_rock = mix(1.0, lum(rock_s) / 0.30, detail_strength);
 
 	vec3 sand = mix(sand_color.rgb, wet_sand_color.rgb, wet) * d_sand;
-	vec3 grass = mix(grass_color.rgb, grass_dry_color.rgb, smoothstep(0.55, 1.1, macro)) * d_grass;
+	vec3 grass = mix(grass_color.rgb, grass_dry_color.rgb, smoothstep(0.5, 1.2, macro)) * d_grass;
+	// Mid-scale mottling (clumps and patches a few metres across) so slopes are not one flat tone.
+	float mottle = lum(texture(grass_tex, world_pos.xz * 0.07 + vec2(0.37, 0.11)).rgb) / 0.24;
+	grass *= clamp(mix(0.78, 1.14, mottle - 0.4), 0.72, 1.18);
 	// Grass darkens slightly toward the sand edge (soil), never a hard seam.
 	grass *= mix(0.86, 1.0, smoothstep(0.6, 1.8, h));
 	vec3 rock = rock_color.rgb * d_rock;

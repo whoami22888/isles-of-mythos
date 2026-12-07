@@ -53,7 +53,13 @@ func set_quality(quality: int) -> void:
 		RenderingServer.SHADOW_QUALITY_SOFT_LOW if high else RenderingServer.SHADOW_QUALITY_HARD)
 	var vp := bay.get_viewport()
 	if vp:
-		vp.scaling_3d_scale = 1.0 if high else 0.75
+		var scale := 1.0 if high else 0.75
+		var adapter := get_node_or_null("/root/PerformanceAdapter")
+		if adapter and adapter.has_method("set_scale_ceiling"):
+			# Keep the adaptive scaler's state in step with the preset.
+			adapter.call("set_scale_ceiling", scale)
+		else:
+			vp.scaling_3d_scale = scale
 		vp.msaa_3d = Viewport.MSAA_2X if high else Viewport.MSAA_DISABLED
 	if _grass:
 		_grass.multimesh.visible_instance_count = -1 if high else int(_grass.multimesh.instance_count * 0.3)
@@ -86,7 +92,7 @@ func _apply_terrain() -> void:
 
 func _apply_water() -> void:
 	var water := bay.get_node_or_null("ShallowToDeepWater") as MeshInstance3D
-	if water == null or not (water.material_override is ShaderMaterial):
+	if water == null or not (water.material_override is ShaderMaterial) or (water.material_override as ShaderMaterial).shader == null:
 		return
 	var old := water.material_override as ShaderMaterial
 	_water_mat = ShaderMaterial.new()
@@ -158,7 +164,7 @@ func _grass_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	# Five narrow blade cards fanned around the clump centre.
-	var w := 0.16
+	var w := 0.12
 	for k in 5:
 		var a := TAU * k / 5.0
 		var h := 0.34 + 0.12 * float(k % 3)
@@ -206,7 +212,8 @@ func _build_grass() -> void:
 			continue
 		var s := rng.randf_range(0.7, 1.35)
 		var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(0.8, 1.3), s))
-		points.append(Transform3D(basis, Vector3(world.x, y - 0.02, world.z)))
+		# Bay-local, so the scatter moves with the bay when a live chunk relocates it.
+		points.append(Transform3D(basis, bay.to_local(Vector3(world.x, y - 0.02, world.z))))
 		customs.append(Color(rng.randf(), rng.randf(), 0, 0))
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -220,7 +227,7 @@ func _build_grass() -> void:
 	_grass.name = "IslesGrass"
 	_grass.multimesh = mm
 	_grass.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(_grass)
+	bay.add_child(_grass)
 
 func grass_count() -> int:
 	return _grass.multimesh.instance_count if _grass else 0
