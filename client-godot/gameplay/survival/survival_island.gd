@@ -318,6 +318,9 @@ func _on_world_chunk(_request_id: String, chunk: Dictionary) -> void:
 		var node: HarvestNode
 		if kind == "stone":
 			node = spawn_node("rock", ROCK, world, 1.2, 0.0)
+		elif kind in ["iron", "ore"]:
+			node = spawn_node("ore", ROCK, world, 1.5, 0.0)
+			_tint(node, Color(0.62, 0.42, 0.34))
 		elif kind == "herb":
 			node = spawn_node("bush", FERN, world, 0.9, 0.0)
 		else:
