@@ -249,6 +249,7 @@ func _tier_column(t: Dictionary) -> Control:
 # --- Boosts ----------------------------------------------------------------
 
 func _build_boosts() -> void:
+	store.roll_ad_day()
 	var cap := int(store.catalog.get("adDailyCap", 5))
 	_body.add_child(_label("Optional: watch a short ad for a boost. Never required. %d of %d today." % [store.ads_today, cap], 18, INK))
 	var placements: Dictionary = store.catalog.get("adPlacements", {})
