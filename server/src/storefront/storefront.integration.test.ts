@@ -6,6 +6,20 @@ import { PlayerStore } from "../player.js";
 import { PASS_XP_PER_TIER, PREMIUM_PASS_PEARLS } from "./catalog.js";
 import { Storefront } from "./store.js";
 
+interface RouteBody {
+  error?: string;
+  mode?: string;
+  products?: { productId: string }[];
+  consume?: boolean;
+  store?: { owned?: string[]; oneTimeOwned?: string[] };
+  equipped?: Record<string, string>;
+  admin?: boolean;
+  reward?: unknown;
+  owned?: string[];
+  boosts?: { boostId: string }[];
+  [key: string]: unknown;
+}
+
 async function setup() {
   const db = createDbPool();
   const app = await buildApp({ db });
@@ -18,9 +32,9 @@ async function setup() {
   const headers = { authorization: `Bearer ${body.accessToken}` };
   const call = async (method: "GET" | "POST", url: string, payload?: object) => {
     const r = await app.inject({ method, url, headers, ...(payload ? { payload } : {}) });
-    return { status: r.statusCode, body: JSON.parse(r.body || "{}") };
+    return { status: r.statusCode, body: JSON.parse(r.body || "{}") as RouteBody };
   };
-  const pearls = async () => (await db.query<{ pearls: string }>("SELECT pearls FROM player_profiles WHERE user_id=$1", [userId])).rows[0]!.pearls;
+  const pearls = async () => (await db.query<{ pearls: string }>("SELECT pearls FROM player_profiles WHERE user_id=$1", [userId])).rows[0].pearls;
   const close = async () => { await app.close(); await db.end(); };
   return { db, app, userId, call, pearls, close, tag: unique };
 }
@@ -32,7 +46,7 @@ describe("storefront (fake store mode)", () => {
       const r = await t.call("GET", "/store/catalog");
       expect(r.status).toBe(200);
       expect(r.body.mode).toBe("fake");
-      expect(r.body.products.map((p: { productId: string }) => p.productId)).toContain("iom_starter_pack");
+      expect(r.body.products?.map((p: { productId: string }) => p.productId)).toContain("iom_starter_pack");
       expect(JSON.stringify(r.body)).not.toMatch(/gacha|loot|random|chance/i);
     } finally { await t.close(); }
   });
@@ -55,13 +69,13 @@ describe("storefront (fake store mode)", () => {
   it("starter pack grants pearls, gold and cosmetics, and only once", async () => {
     const t = await setup();
     try {
-      const goldBefore = BigInt((await t.db.query<{ gold: string }>("SELECT gold FROM player_profiles WHERE user_id=$1", [t.userId])).rows[0]!.gold);
+      const goldBefore = BigInt((await t.db.query<{ gold: string }>("SELECT gold FROM player_profiles WHERE user_id=$1", [t.userId])).rows[0].gold);
       const r = await t.call("POST", "/store/play/fulfill", { productId: "iom_starter_pack", purchaseToken: `fake:starter1-${t.tag}` });
       expect(r.status).toBe(200);
       expect(r.body.consume).toBe(false);
-      expect(r.body.store.owned).toEqual(expect.arrayContaining(["outfit.captain", "skin.tidepuck.coral"]));
-      expect(r.body.store.oneTimeOwned).toEqual(["iom_starter_pack"]);
-      const gold = BigInt((await t.db.query<{ gold: string }>("SELECT gold FROM player_profiles WHERE user_id=$1", [t.userId])).rows[0]!.gold);
+      expect(r.body.store?.owned).toEqual(expect.arrayContaining(["outfit.captain", "skin.tidepuck.coral"]));
+      expect(r.body.store?.oneTimeOwned).toEqual(["iom_starter_pack"]);
+      const gold = BigInt((await t.db.query<{ gold: string }>("SELECT gold FROM player_profiles WHERE user_id=$1", [t.userId])).rows[0].gold);
       expect(gold - goldBefore).toBe(500n);
       const again = await t.call("POST", "/store/play/fulfill", { productId: "iom_starter_pack", purchaseToken: `fake:starter2-${t.tag}` });
       expect(again).toMatchObject({ status: 409, body: { error: "ALREADY_OWNED" } });
@@ -82,7 +96,7 @@ describe("storefront (fake store mode)", () => {
       expect((await t.call("POST", "/store/cosmetics/buy", { itemId: "skin.tidepuck.golden" }))).toMatchObject({ status: 409, body: { error: "NOT_FOR_SALE" } });
       const eq = await t.call("POST", "/store/cosmetics/equip", { itemId: "sail.crimson" });
       expect(eq.body.equipped).toMatchObject({ sail: "sail.crimson", outfit: "outfit.castaway" });
-      expect((await t.call("GET", "/store/me")).body.equipped.sail).toBe("sail.crimson");
+      expect((await t.call("GET", "/store/me")).body.equipped?.sail).toBe("sail.crimson");
     } finally { await t.close(); }
   });
 
@@ -134,7 +148,7 @@ describe("storefront (fake store mode)", () => {
       expect((await t.call("POST", "/ads/reward", { placement: "boost.pass_xp", requestId: "req-000006" }))).toMatchObject({ status: 429, body: { error: "AD_DAILY_CAP" } });
       const store = new Storefront(t.db);
       expect((await store.addPassXp(t.userId, "test:boosted", 100)).added).toBe(150);
-      expect((await t.call("GET", "/store/me")).body.boosts.map((b: { boostId: string }) => b.boostId).sort()).toEqual(["haul_double", "pass_xp"]);
+      expect(((await t.call("GET", "/store/me")).body.boosts ?? []).map((b: { boostId: string }) => b.boostId).sort()).toEqual(["haul_double", "pass_xp"]);
       const unsigned = await t.app.inject({ method: "GET", url: "/ads/admob-ssv?user_id=x&custom_data=y" });
       expect(unsigned.statusCode).toBe(400);
     } finally { await t.close(); }

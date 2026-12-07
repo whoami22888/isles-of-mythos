@@ -64,7 +64,7 @@ export async function grantBoost(tx: Tx, userId: string, boost: BoostId): Promis
      RETURNING expires_at`,
     [userId, boost, BOOSTS[boost].minutes],
   );
-  return rows[0]!.expires_at.toISOString();
+  return rows[0].expires_at.toISOString();
 }
 
 export async function grantRewardInTx(tx: Tx, userId: string, reward: PassReward, source: string): Promise<void> {
@@ -211,7 +211,7 @@ export class Storefront {
         "INSERT INTO pass_progress(user_id,season_id,xp) VALUES($1,$2,$3) ON CONFLICT (user_id,season_id) DO UPDATE SET xp=pass_progress.xp+EXCLUDED.xp RETURNING xp",
         [userId, PASS_SEASON, added],
       );
-      return { added, xp: rows[0]!.xp };
+      return { added, xp: rows[0].xp };
     };
     return tx ? run(tx) : inTx(this.db, run);
   }

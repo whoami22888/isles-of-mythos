@@ -18,9 +18,9 @@ export function storeMode(env: NodeJS.ProcessEnv = process.env): StoreMode {
 }
 
 export class FakePlayVerifier implements PlayVerifier {
-  async verify(purchaseToken: string, productId: string): Promise<{ ok: boolean; pearls: number }> {
+  verify(purchaseToken: string, productId: string): Promise<{ ok: boolean; pearls: number }> {
     const product = playProduct(productId);
-    return { ok: !!product && /^fake:[A-Za-z0-9_.-]{4,96}$/.test(purchaseToken), pearls: product?.pearls ?? 0 };
+    return Promise.resolve({ ok: !!product && /^fake:[A-Za-z0-9_.-]{4,96}$/.test(purchaseToken), pearls: product?.pearls ?? 0 });
   }
 }
 
