@@ -24,6 +24,8 @@ const SLOTS := ["outfit", "sail", "companion_skin"]
 
 var catalog: Dictionary = {}
 var pearls := 0
+## Offline gold wallet (live gold lives on the server profile).
+var gold := 0
 var owned: Dictionary = {}
 var equipped: Dictionary = {}
 var one_time: Dictionary = {}
@@ -214,11 +216,12 @@ func claim_tier(tier: int, track: String) -> void:
 	var reward: Dictionary = def[track]
 	claimed["%d:%s" % [tier, track]] = true
 	pearls += int(reward.get("pearls", 0))
+	gold += int(reward.get("gold", 0))
 	if reward.has("cosmetic"):
 		owned[reward["cosmetic"]] = true
 	if reward.has("boost"):
 		_grant_boost_local(str(reward["boost"]))
-	# Offline gold is paid by the island's own wallet (see survival_island).
+	# Offline gold goes to the local wallet (live gold is paid by the server).
 	reward_granted.emit(reward)
 	notice.emit(_reward_text(reward))
 	_save_and_emit()
@@ -265,6 +268,18 @@ func add_pass_xp(source_key: String, xp: int) -> int:
 		notice.emit("Isles Pass tier %d reached!" % pass_tier())
 	_save_and_emit()
 	return amount
+
+## Offline reward grant (login calendar, quests). Live rewards are paid by the server.
+func grant_local_reward(reward: Dictionary, _source: String) -> void:
+	if live:
+		return
+	pearls += int(reward.get("pearls", 0))
+	if reward.has("cosmetic"):
+		owned[str(reward["cosmetic"])] = true
+	if reward.has("boost"):
+		_grant_boost_local(str(reward["boost"]))
+	gold += int(reward.get("gold", 0))
+	_save_and_emit()
 
 func claimable_count() -> int:
 	var n := 0
@@ -410,6 +425,7 @@ func load_local() -> void:
 	if cfg.load(save_path) != OK:
 		return
 	pearls = int(cfg.get_value("store", "pearls", 0))
+	gold = int(cfg.get_value("store", "gold", 0))
 	for id in cfg.get_value("store", "owned", []):
 		owned[id] = true
 	var eq: Dictionary = cfg.get_value("store", "equipped", {})
@@ -431,6 +447,7 @@ func save_local() -> void:
 		return
 	var cfg := ConfigFile.new()
 	cfg.set_value("store", "pearls", pearls)
+	cfg.set_value("store", "gold", gold)
 	cfg.set_value("store", "owned", owned.keys())
 	cfg.set_value("store", "equipped", equipped)
 	cfg.set_value("store", "one_time", one_time.keys())

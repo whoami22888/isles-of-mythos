@@ -40,8 +40,9 @@ func _ready() -> void:
 	var header := HBoxContainer.new()
 	header.add_theme_constant_override("separation", 10)
 	col.add_child(header)
-	for id in ["shop", "pass", "boosts"]:
-		var b := _button({"shop": "SHOP", "pass": "ISLES PASS", "boosts": "BOOSTS"}[id], 20)
+	var defs := _tab_defs()
+	for id in defs:
+		var b := _button(defs[id], 20)
 		b.custom_minimum_size = Vector2(170, 48)
 		b.pressed.connect(func() -> void: show_tab(id))
 		header.add_child(b)
@@ -79,12 +80,19 @@ func show_tab(id: String) -> void:
 func _rebuild() -> void:
 	if not is_inside_tree():
 		return
-	_pearls.text = "◉ %d pearls" % store.pearls + ("   ADMIN: FREE" if store.admin else "")
+	_pearls.text = "◉ %d pearls" % store.pearls + ("   ● %d gold" % store.gold if not store.live else "") + ("   ADMIN: FREE" if store.admin else "")
 	for id in _tabs:
 		(_tabs[id] as Button).add_theme_stylebox_override("normal", _box(Color(0.45, 0.28, 0.1) if id == tab else CARD_BG, GOLD.darkened(0.3), 1, 12, 8))
 	for child in _body.get_children():
 		child.queue_free()
-	match tab:
+	_build_tab(tab)
+
+## Tab ids -> titles. Subclasses (QuestsPanel) override these two.
+func _tab_defs() -> Dictionary:
+	return {"shop": "SHOP", "pass": "ISLES PASS", "boosts": "BOOSTS"}
+
+func _build_tab(id: String) -> void:
+	match id:
 		"shop":
 			_build_shop()
 		"pass":

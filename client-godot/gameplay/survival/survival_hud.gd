@@ -15,6 +15,10 @@ signal camp_requested
 signal build_pressed
 ## Top-right menu buttons (quality, shop, pass, daily...).
 signal top_button_pressed(id: String)
+## Objective auto-path chip.
+signal go_pressed
+## A resource count went up (gathered, not set by a load).
+signal count_added(item: String, amount: int)
 
 const ITEMS := [
 	["wood", "Wood", Color("#d9a35b")],
@@ -40,6 +44,9 @@ var objective := ""
 var objective_progress := 0.0
 ## [{"id": String, "label": String, "badge": bool}] drawn right-to-left.
 var top_buttons: Array = []
+## GO chip state: shown when the current objective has a target.
+var go_available := false
+var go_active := false
 var objective_chapter := "CHAPTER 1 · WASHED ASHORE"
 var build_enabled := false
 var build_value := "BUILD"
@@ -176,8 +183,11 @@ func move_vector() -> Vector2:
 func set_count(item: String, value: int, bump := false) -> void:
 	if not _counts.has(item):
 		return
+	var before := int(_counts[item])
 	_counts[item] = value
 	_count_labels[item].text = str(value)
+	if bump and value > before:
+		count_added.emit(item, value - before)
 	if bump:
 		var chip: Control = _chips[item]
 		chip.pivot_offset = chip.size * 0.5
@@ -237,6 +247,9 @@ func _camp_rect() -> Rect2:
 	var view := get_viewport_rect().size
 	return Rect2(view.x - 190, 14, 172, 48)
 
+func _go_rect() -> Rect2:
+	return Rect2(456, 64, 78, 56)
+
 func _top_rect(i: int) -> Rect2:
 	var view := get_viewport_rect().size
 	return Rect2(view.x - 18 - (i + 1) * 94, 70 if show_camp else 16, 86, 38)
@@ -272,6 +285,12 @@ func _draw() -> void:
 		draw_string_outline(_font, Vector2(34, 108), objective, HORIZONTAL_ALIGNMENT_LEFT, 400, 19, 4, Color(0, 0, 0, 0.6))
 		draw_string(_font, Vector2(34, 108), objective, HORIZONTAL_ALIGNMENT_LEFT, 400, 19, Color.WHITE)
 		draw_rect(Rect2(box.position.x + 5, box.end.y - 3, (box.size.x - 5) * objective_progress, 3), Color("#ffd166"))
+		if go_available:
+			var g := _go_rect()
+			draw_rect(g, Color(0.55, 0.32, 0.1, 0.85) if not go_active else Color(0.85, 0.52, 0.16, 0.95))
+			draw_rect(g, Color(1, 0.85, 0.55, 0.8), false, 2.0)
+			_draw_centered("STOP" if go_active else "GO", g.get_center() + Vector2(0, -6), 19, Color.WHITE)
+			_draw_centered("auto-walk" if not go_active else "walking", g.get_center() + Vector2(0, 15), 10, Color(1, 0.9, 0.75, 0.9))
 	if show_build:
 		var bc := _build_center()
 		draw_circle(bc, 46, Color(0.55, 0.32, 0.1, 0.82) if build_enabled else Color(0.08, 0.06, 0.04, 0.55))
@@ -311,6 +330,9 @@ func _press_at(point: Vector2, index: int) -> bool:
 		return true
 	if show_build and point.distance_to(_build_center()) <= 50:
 		build_pressed.emit()
+		return true
+	if go_available and not objective.is_empty() and _go_rect().has_point(point):
+		go_pressed.emit()
 		return true
 	for i in top_buttons.size():
 		if _top_rect(i).has_point(point):

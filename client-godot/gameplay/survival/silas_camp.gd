@@ -38,6 +38,10 @@ const DELIVER_BEATS := [
 	"CAPTAIN: Silas... a sail on the horizon.\nSILAS: Privateer colours. The UTC found us.\nSILAS: Douse the fire. Quietly, now.",
 ]
 
+## Per-run raft price: the wreck-crystal choice changes how far Silas trusts you.
+var raft_cost: Dictionary = RAFT_COST.duplicate()
+## Extra talk beat reacting to the wreck-crystal choice ("" = none).
+var choice_beat := ""
 var island: Node3D
 var player: SurvivalPlayer
 var hud: SurvivalHud
@@ -142,8 +146,8 @@ func prompt_name() -> String:
 	return "Silas"
 
 func affordable() -> bool:
-	for item in RAFT_COST:
-		if hud.count(item) < int(RAFT_COST[item]):
+	for item in raft_cost:
+		if hud.count(item) < int(raft_cost[item]):
 			return false
 	return true
 
@@ -153,15 +157,15 @@ func interact() -> void:
 		return
 	if stage == Stage.FOUND:
 		_play("Wave")
-		_start_beats(TALK_BEATS, func() -> void:
+		_start_beats(TALK_BEATS + ([choice_beat] if not choice_beat.is_empty() else []), func() -> void:
 			_play("Idle_Neutral")
 			_set_stage(Stage.TALKED))
 	elif stage == Stage.TALKED:
 		if not affordable():
-			hud.subtitle("SILAS: Timber and rope, captain. %d wood, %d fibre." % [int(RAFT_COST["wood"]), int(RAFT_COST["fibre"])], 3.5)
+			hud.subtitle("SILAS: Timber and rope, captain. %d wood, %d fibre." % [int(raft_cost["wood"]), int(raft_cost["fibre"])], 3.5)
 			return
-		for item in RAFT_COST:
-			hud.set_count(item, hud.count(item) - int(RAFT_COST[item]), false)
+		for item in raft_cost:
+			hud.set_count(item, hud.count(item) - int(raft_cost[item]), false)
 		_play("Interact")
 		_finish_raft()
 		_start_beats(DELIVER_BEATS, func() -> void: _play("Idle_Neutral"))

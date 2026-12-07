@@ -51,6 +51,16 @@ var _refresh := ""
 var _client: Node
 var store: IslesStore
 var _store_panel: StorePanel
+var crystal: CrystalChoice
+var retention: IslesRetention
+var _quests_panel: QuestsPanel
+var _login_prompted := false
+# GO auto-path
+var _going := false
+var _go_check_pos := Vector3.ZERO
+var _go_check_clock := 0.0
+var _go_sidestep := 0.0
+var _go_side := 1.0
 var _move_clock := 0.0
 var _server_nodes: Dictionary = {}
 var _chunk := Vector2i(999999, 999999)
@@ -129,6 +139,7 @@ func _ready() -> void:
 	hud.top_buttons.append({"id": "quality", "label": "GFX " + IslesQuality.label(quality)})
 	hud.top_buttons.append({"id": "pass", "label": "PASS"})
 	hud.top_buttons.append({"id": "shop", "label": "SHOP"})
+	hud.top_buttons.append({"id": "quests", "label": "QUESTS"})
 	hud.top_button_pressed.connect(_on_top_button)
 	store = IslesStore.new()
 	store.name = "IslesStore"
@@ -138,6 +149,21 @@ func _ready() -> void:
 		if not is_instance_valid(_store_panel):
 			hud.toast(text))
 	_on_store_changed()
+	retention = IslesRetention.new()
+	retention.name = "IslesRetention"
+	retention.store = store
+	add_child(retention)
+	retention.changed.connect(_on_retention_changed)
+	retention.notice.connect(func(text: String) -> void:
+		if not is_instance_valid(_quests_panel):
+			hud.toast(text))
+	hud.count_added.connect(func(item: String, amount: int) -> void:
+		if not retention.live:
+			retention.on_gathered(item, amount))
+	camp.built.connect(func(_id: String) -> void:
+		if not retention.live:
+			retention.on_crafted())
+	hud.go_pressed.connect(_toggle_go)
 	harvest.interactables.append(silas_camp)
 	objectives = ObjectiveTracker.new()
 	objectives.name = "Objectives"
@@ -146,10 +172,16 @@ func _ready() -> void:
 	objectives.camp = camp
 	objectives.silas = silas_camp
 	add_child(objectives)
+	_build_crystal_choice()
 	objectives.completed.connect(func(id: String) -> void:
 		store.add_pass_xp("chapter:" + id, int(store.catalog.get("pass", {}).get("xp", {}).get("chapterStep", 30)))
 		if id == "lean_to":
-			silas_camp.reveal())
+			silas_camp.reveal()
+			# End of Chapter 1: a natural moment to show the daily chest.
+			_prompt_login())
+	_on_retention_changed()
+	if retention.days_claimed > 0:
+		_prompt_login()
 	_refresh_obstacles()
 	if not _token.is_empty():
 		_start_session()
@@ -179,6 +211,8 @@ func _on_top_button(id: String) -> void:
 	match id:
 		"shop", "pass":
 			open_store(id)
+		"quests":
+			open_quests("calendar" if retention.can_claim_login() else "daily")
 		"quality":
 			quality = IslesQuality.Level.LOW if quality == IslesQuality.Level.HIGH else IslesQuality.Level.HIGH
 			IslesQuality.save_level(quality)
@@ -187,6 +221,132 @@ func _on_top_button(id: String) -> void:
 				if b["id"] == "quality":
 					b["label"] = "GFX " + IslesQuality.label(quality)
 			hud.toast("Graphics: " + IslesQuality.label(quality))
+
+func open_quests(tab := "calendar") -> QuestsPanel:
+	if is_instance_valid(_quests_panel):
+		_quests_panel.show_tab(tab)
+		return _quests_panel
+	_quests_panel = QuestsPanel.new()
+	_quests_panel.store = store
+	_quests_panel.retention = retention
+	_quests_panel.tab = tab
+	hud.add_child(_quests_panel)
+	return _quests_panel
+
+func _prompt_login() -> void:
+	if _login_prompted or not retention.can_claim_login():
+		return
+	# Render captures and tests pick their own panels.
+	if not OS.get_environment("IOM_SURVIVAL_POSE").is_empty():
+		return
+	_login_prompted = true
+	open_quests("calendar")
+
+func _on_retention_changed() -> void:
+	for b in hud.top_buttons:
+		if b["id"] == "quests":
+			b["badge"] = retention.can_claim_login() or retention.claimable_quests() > 0
+	hud.queue_redraw()
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_CLOSE_REQUEST:
+		IslesNotifications.plan_session_end(retention, store)
+
+# --- First meaningful choice ------------------------------------------------
+
+func _build_crystal_choice() -> void:
+	crystal = CrystalChoice.new()
+	crystal.name = "CrystalChoice"
+	crystal.player = player
+	crystal.hud = hud
+	crystal.objectives = objectives
+	crystal.height_at = func(x: float, z: float) -> float: return bay.terrain_height_at(x, z)
+	add_child(crystal)
+	crystal.build(_height_local(WRECK_LOCAL + Vector3(1.5, 0, -1.5)), 0.7)
+	objectives.crystal = crystal
+	harvest.interactables.append(crystal)
+	crystal.chosen.connect(_apply_crystal_choice)
+	var saved := str(retention.choices.get("wreck_crystal", ""))
+	if not saved.is_empty():
+		crystal.choose(saved, false)
+
+func _apply_crystal_choice(value: String) -> void:
+	silas_camp.raft_cost["wood"] = 6 if value == "shatter" else 10
+	silas_camp.choice_beat = CrystalChoice.OPTIONS[value]["silas"]
+	companion.work_speed = 1.25 if value == "keep" else 1.0
+	if str(retention.choices.get("wreck_crystal", "")) != value:
+		retention.record_choice("wreck_crystal", value)
+
+# --- GO auto-path ------------------------------------------------------------
+
+## Where the current objective wants the player, or Vector3.INF.
+func go_target() -> Vector3:
+	var step := objectives.current() if objectives else {}
+	match str(step.get("id", "")):
+		"wreck", "feed":
+			return companion.global_position
+		"crystal":
+			return crystal.global_position
+		"smoke", "talk", "deliver":
+			return silas_camp.silas.global_position if silas_camp.silas else _height_local(SILAS_LOCAL)
+	if step.has("item"):
+		var best := Vector3.INF
+		for node in harvest.nodes():
+			if node.item_id == step["item"] and node.global_position.distance_to(player.global_position) < best.distance_to(player.global_position):
+				best = node.global_position
+		return best
+	return Vector3.INF
+
+func _go_arrive_distance() -> float:
+	var step := objectives.current()
+	return 1.9 if step.has("item") else 2.0
+
+func _toggle_go() -> void:
+	if _going:
+		_stop_go()
+		return
+	var step := objectives.current()
+	if str(step.get("id", "")) in ["campfire", "lean_to"]:
+		hud.toast("Tap BUILD to place it")
+		return
+	if go_target() == Vector3.INF:
+		return
+	_going = true
+	hud.go_active = true
+	_go_check_pos = player.global_position
+	_go_check_clock = 0.0
+
+func _stop_go() -> void:
+	_going = false
+	hud.go_active = false
+	hud.queue_redraw()
+
+func _drive_go(delta: float) -> void:
+	if hud.move_vector().length() > 0.1:
+		_stop_go()
+		return
+	var target := go_target()
+	if target == Vector3.INF:
+		_stop_go()
+		return
+	var d := target - player.global_position
+	d.y = 0.0
+	if d.length() < _go_arrive_distance():
+		_stop_go()
+		return
+	player.yaw = lerp_angle(player.yaw, atan2(-d.x, -d.z), clampf(delta * 6.0, 0.0, 1.0))
+	if _go_sidestep > 0.0:
+		_go_sidestep -= delta
+		player.move_input = Vector2(_go_side, -0.4)
+		return
+	player.move_input = Vector2(0, -1.0)
+	_go_check_clock += delta
+	if _go_check_clock >= 0.75:
+		if player.global_position.distance_to(_go_check_pos) < 0.3:
+			_go_sidestep = 0.55
+			_go_side = -_go_side
+		_go_check_pos = player.global_position
+		_go_check_clock = 0.0
 
 func _tune_bay() -> void:
 	for camera_name in ["gameplay_camera", "cinematic_camera"]:
@@ -405,6 +565,13 @@ func _process(delta: float) -> void:
 	if player == null:
 		return
 	player.move_input = hud.move_vector()
+	if hud and objectives:
+		var available := go_target() != Vector3.INF or str(objectives.current().get("id", "")) in ["campfire", "lean_to"]
+		if available != hud.go_available:
+			hud.go_available = available
+			hud.queue_redraw()
+	if _going:
+		_drive_go(delta)
 	if not _wreck_hint_done and companion and companion.state == TidePuck.State.TRAPPED:
 		var near := companion.global_position - player.global_position
 		near.y = 0.0
@@ -448,6 +615,7 @@ func _start_session() -> void:
 	var base := IslesStore.http_base(_endpoint)
 	if not base.is_empty() and _client.has_method("_is_safe_authenticated_url") and _client.call("_is_safe_authenticated_url", _endpoint):
 		store.configure_live(base, _token)
+		retention.configure_live(base, _token)
 
 func _on_player_state(state: Dictionary) -> void:
 	harvest.apply_server_inventory(state.get("inventory"))
@@ -509,6 +677,9 @@ func _open_camp() -> void:
 
 ## Places the player for a named screenshot.
 func capture_pose(pose: String) -> void:
+	retention.save_path = "user://capture_retention.cfg"
+	if pose in ["camp_dusk", "camp_close", "smoke_view", "silas_meet", "silas_fp", "privateer", "raft_build", "companion_work"]:
+		crystal.choose("shatter", false)
 	match pose:
 		"fp_beach":
 			_place(Vector3(1.0, 0, 0.6), PI * 1.4, -0.04, true)
@@ -615,6 +786,31 @@ func capture_pose(pose: String) -> void:
 				harvest.auto_work = false
 				_wreck_hint_done = true
 				hud.subtitle("Tide-Puck chews through a palm and hauls the wood back.", 6.0)
+		"chest":
+			_bond_for_capture()
+			if OS.get_environment("IOM_CHEST_FP") == "1":
+				_place_facing(WRECK_LOCAL + Vector3(2.9, 0, -0.1), crystal.global_position, -0.55, true)
+			else:
+				_place_facing(WRECK_LOCAL + Vector3(4.6, 0, -2.6), crystal.global_position, -0.3, false)
+			hud.subtitle("A UTC chest, split open on the rocks.\nSomething inside is humming.", 6.0)
+		"choice":
+			_bond_for_capture()
+			_place_facing(WRECK_LOCAL + Vector3(2.6, 0, -0.2), crystal.global_position, -0.35, false)
+			crystal.interact()
+		"go":
+			_bond_for_capture()
+			crystal.choose("keep", false)
+			_place(Vector3(1.6, 0, 0.0), PI * 1.25, -0.2, false)
+			_toggle_go()
+		"ui_quests_calendar", "ui_quests_daily":
+			_seed_capture_store("ui_pass")
+			retention.days_claimed = 2
+			retention.last_claim_day = "2000-01-01"
+			retention.on_gathered("wood", 10)
+			retention.on_gathered("stone", 4)
+			retention._claimed_quests.clear()
+			_place(Vector3(1.0, 0, 0.6), PI * 1.4, -0.2, false)
+			open_quests(pose.trim_prefix("ui_quests_"))
 		"ui_shop", "ui_pass", "ui_boosts", "cosmetics":
 			_seed_capture_store(pose)
 			if pose == "cosmetics":
@@ -630,6 +826,16 @@ func capture_pose(pose: String) -> void:
 			_place(Vector3(1.0, 0, 0.6), PI * 1.4, -0.2, false)
 			open_store(pose.trim_prefix("ui_"))
 	canopy.settle()
+
+func _bond_for_capture() -> void:
+	_wreck_hint_done = true
+	companion.state = TidePuck.State.FOLLOW
+	for plank in companion._planks:
+		plank.visible = false
+	companion.global_position = _height_local(WRECK_LOCAL + Vector3(2.0, 0, 0.6))
+	companion.set_process(false)
+	companion._play("Idle")
+	hud.subtitle("", 0.0)
 
 ## Demo wallet for UI captures (kept out of the player's own save).
 func _seed_capture_store(pose: String) -> void:
