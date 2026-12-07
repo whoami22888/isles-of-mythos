@@ -4,6 +4,8 @@ import { isGameplayAccessToken } from "./auth.js";
 import { addGoldDoubloons, runEconomyMutation } from "./economy.js";
 import type { PlayerStore } from "./player.js";
 
+export type DailySideReward = (tx: PoolClient, objectiveId: string, day: string) => Promise<void>;
+
 /**
  * Daily objectives. Progress is never client-reported: it is summed from the
  * authoritative gather and craft ledgers for the current UTC day, and a reward
@@ -85,7 +87,12 @@ export class DailyObjectiveStore {
     return { day, objectives };
   }
 
-  async claim(userId: string, objectiveId: string, now = new Date()): Promise<DailyClaimResult> {
+  /**
+   * `sideReward` (Isles Pass XP) runs in the claim's transaction, so a failed
+   * grant rolls the claim back and the player can retry. It must be idempotent:
+   * it also runs on a replayed claim, which heals a payout missed before.
+   */
+  async claim(userId: string, objectiveId: string, now = new Date(), sideReward?: DailySideReward): Promise<DailyClaimResult> {
     const objective = DAILY_OBJECTIVES.find((candidate) => candidate.id === objectiveId);
     if (!objective) throw new Error("DAILY_OBJECTIVE_NOT_FOUND");
     const day = utcDay(now);
@@ -102,6 +109,7 @@ export class DailyObjectiveStore {
       const prior = existing.rows[0];
       if (prior) {
         // Replay: no economy write, so the audit trail records only the real payout.
+        if (sideReward) await sideReward(client, objective.id, day);
         await client.query("COMMIT");
         return { objectiveId: objective.id, day, transactionId: prior.transaction_id, rewardGold: prior.reward_gold, replayed: true };
       }
@@ -120,6 +128,7 @@ export class DailyObjectiveStore {
           value: { objectiveId: objective.id, day, transactionId, rewardGold: objective.rewardGold.toString(), replayed: false },
         };
       }, "daily_objective_claim");
+      if (sideReward) await sideReward(client, objective.id, day);
       await client.query("COMMIT");
       return result;
     } catch (error) {
@@ -143,7 +152,7 @@ async function verifyPlayer(request: FastifyRequest): Promise<string | null> {
 
 // `onEconomyChanged` lets the WebSocket layer push the refreshed player_state to an in-world
 // player, so the HUD shows the reward at once instead of on the next move.
-export function registerDailyObjectiveRoutes(app: FastifyInstance, db: Pool, players: PlayerStore, onEconomyChanged?: (userId: string) => void, onClaimed?: (userId: string, objectiveId: string, day: string) => Promise<void> | undefined): void {
+export function registerDailyObjectiveRoutes(app: FastifyInstance, db: Pool, players: PlayerStore, onEconomyChanged?: (userId: string) => void, onClaimed?: (userId: string, objectiveId: string, day: string, tx: PoolClient) => Promise<void> | undefined): void {
   const store = new DailyObjectiveStore(db);
 
   app.get("/daily-objectives", {
@@ -174,9 +183,9 @@ export function registerDailyObjectiveRoutes(app: FastifyInstance, db: Pool, pla
     try {
       return await players.runExclusive(userId, async () => {
         await players.ensureProfile(userId);
-        const result = await store.claim(userId, request.body.objectiveId);
-        // Side rewards (Isles Pass XP) are idempotent per objective and day; a failure never blocks the claim.
-        if (onClaimed) await Promise.resolve(onClaimed(userId, result.objectiveId, result.day)).catch(() => undefined);
+        // Isles Pass XP is granted in the claim transaction (idempotent per objective and day).
+        const result = await store.claim(userId, request.body.objectiveId, undefined,
+          onClaimed ? async (tx, id, day) => { await onClaimed(userId, id, day, tx); } : undefined);
         // Keep an in-world player's cached gold in step with the committed reward.
         if (players.get(userId)) {
           await players.reloadEconomy(userId);

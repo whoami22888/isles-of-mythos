@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { buildApp } from "./app.js";
 import { createDbPool } from "./db.js";
 import { PlayerStore } from "./player.js";
-import { DAILY_OBJECTIVES, progressFor, utcDay } from "./daily-objectives.js";
+import { DAILY_OBJECTIVES, DailyObjectiveStore, progressFor, utcDay } from "./daily-objectives.js";
 
 // Progress comes only from the authoritative gather/craft ledgers. These tests seed
 // committed ledger rows directly, exactly as gatherResource/craft would leave them.
@@ -70,6 +70,24 @@ describe("daily objectives", () => {
       expect(again).toEqual(expect.objectContaining({ transactionId: body.transactionId, replayed: true }));
       expect(await t.gold()).toBe("150");
       expect((await t.list()).objectives.find((o) => o.objectiveId === "gather.wood")?.claimed).toBe(true);
+    } finally { await t.close(); }
+  });
+
+  it("a failed side reward rolls the claim back so it can be retried", async () => {
+    const t = await setup();
+    try {
+      for (let i = 0; i < 5; i++) await t.gathered("resource.wood", 2);
+      const store = new DailyObjectiveStore(t.db);
+      await expect(store.claim(t.userId, "gather.wood", undefined, () => Promise.reject(new Error("XP_DOWN")))).rejects.toThrow("XP_DOWN");
+      expect(await t.gold()).toBe("100");
+      expect((await t.list()).objectives.find((o) => o.objectiveId === "gather.wood")?.claimed).toBe(false);
+      const seen: string[] = [];
+      const ok = await store.claim(t.userId, "gather.wood", undefined, (_tx, id) => { seen.push(id); return Promise.resolve(); });
+      expect(ok.replayed).toBe(false);
+      expect(await t.gold()).toBe("150");
+      // A replay runs the idempotent side reward again, healing a missed payout.
+      await store.claim(t.userId, "gather.wood", undefined, (_tx, id) => { seen.push(id); return Promise.resolve(); });
+      expect(seen).toEqual(["gather.wood", "gather.wood"]);
     } finally { await t.close(); }
   });
 
