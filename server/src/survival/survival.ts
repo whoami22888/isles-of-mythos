@@ -210,9 +210,13 @@ export function registerSurvivalRoutes(app: FastifyInstance, db: Pool, players: 
     if (!userId) return reply.code(401).send({ error: "UNAUTHORIZED" });
     try {
       await players.ensureProfile(userId);
-      const result = await players.runExclusive(userId, () => work(userId));
-      if (economy && players.get(userId)) { await players.reloadEconomy(userId); onEconomyChanged?.(userId); }
-      return result;
+      // Mutation, economy reload and state push share one exclusive section so
+      // an overlapping craft or purchase cannot be overwritten by a stale reload.
+      return await players.runExclusive(userId, async () => {
+        const result = await work(userId);
+        if (economy && players.get(userId)) { await players.reloadEconomy(userId); onEconomyChanged?.(userId); }
+        return result;
+      });
     } catch (error) {
       if (error instanceof StoreError) return reply.code(error.httpStatus).send({ error: error.code });
       throw error;
