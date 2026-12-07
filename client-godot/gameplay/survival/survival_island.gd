@@ -817,10 +817,10 @@ func capture_pose(pose: String) -> void:
 			_place_facing(WRECK_LOCAL + Vector3(2.6, 0, -0.2), crystal.global_position, -0.35, false)
 			crystal.interact()
 		"crystal_shatter":
-			# Motion evidence: the shatter burst plays 0.5 s into the clip.
+			# Motion evidence: the shatter burst plays about 1.2 s into the clip.
 			_bond_for_capture()
 			_place_facing(WRECK_LOCAL + Vector3(4.6, 0, -2.6), crystal.global_position, -0.3, false)
-			get_tree().create_timer(0.5).timeout.connect(func() -> void: crystal.choose("shatter"))
+			get_tree().create_timer(1.2).timeout.connect(func() -> void: crystal.choose("shatter"))
 		"go":
 			_bond_for_capture()
 			crystal.choose("keep", false)
