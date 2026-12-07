@@ -50,6 +50,14 @@ func _ready() -> void:
 	_audio.pitch_scale = 1.6
 	add_child(_audio)
 
+## Steps back to an uncompleted step (e.g. a crystal choice the server never
+## confirmed) so later progress cannot run ahead of it.
+func rewind_to(id: String) -> void:
+	for i in STEPS.size():
+		if STEPS[i]["id"] == id:
+			index = mini(index, i)
+			return
+
 func current() -> Dictionary:
 	return STEPS[index] if index < STEPS.size() else {}
 

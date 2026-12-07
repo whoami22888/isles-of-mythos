@@ -130,9 +130,13 @@ export function registerRetentionRoutes(app: FastifyInstance, db: Pool, players:
     if (!userId) return reply.code(401).send({ error: "UNAUTHORIZED" });
     try {
       await players.ensureProfile(userId);
-      const result = await players.runExclusive(userId, () => retention.claimLogin(userId));
-      if (players.get(userId)) { await players.reloadEconomy(userId); onEconomyChanged?.(userId); }
-      return result;
+      // Reload and notify inside the exclusive section so a later craft or
+      // purchase cannot be overwritten by this claim's stale SELECT.
+      return await players.runExclusive(userId, async () => {
+        const result = await retention.claimLogin(userId);
+        if (players.get(userId)) { await players.reloadEconomy(userId); onEconomyChanged?.(userId); }
+        return result;
+      });
     } catch (error) { return fail(reply, error); }
   });
 

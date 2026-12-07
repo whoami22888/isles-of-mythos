@@ -301,6 +301,14 @@ func _on_server_choices(server_choices: Dictionary) -> void:
 	elif crystal.is_chosen():
 		crystal.reset()
 		retention.choices.erase("wreck_crystal")
+		_clear_crystal_effects()
+		objectives.rewind_to("crystal")
+
+## Undo an unconfirmed offline choice: default raft price, beat and work speed.
+func _clear_crystal_effects() -> void:
+	silas_camp.raft_cost = SilasCamp.RAFT_COST.duplicate()
+	silas_camp.choice_beat = ""
+	companion.work_speed = 1.0
 
 func _apply_crystal_choice(value: String) -> void:
 	silas_camp.raft_cost["wood"] = 6 if value == "shatter" else 10
