@@ -159,7 +159,14 @@ func _try_move(step: Vector3) -> void:
 			next.x = centre.x + pushed.x
 			next.z = centre.z + pushed.y
 	if walkable.is_valid() and not bool(walkable.call(next.x, next.z)):
-		return
+		# Slide along the shoreline instead of sticking: keep whichever
+		# axis of the step stays on walkable ground.
+		if bool(walkable.call(next.x, global_position.z)):
+			next.z = global_position.z
+		elif bool(walkable.call(global_position.x, next.z)):
+			next.x = global_position.x
+		else:
+			return
 	global_position.x = next.x
 	global_position.z = next.z
 
