@@ -22,7 +22,7 @@ async function setup() {
   };
   const pearls = async () => (await db.query<{ pearls: string }>("SELECT pearls FROM player_profiles WHERE user_id=$1", [userId])).rows[0]!.pearls;
   const close = async () => { await app.close(); await db.end(); };
-  return { db, app, userId, call, pearls, close };
+  return { db, app, userId, call, pearls, close, tag: unique };
 }
 
 describe("storefront (fake store mode)", () => {
@@ -40,11 +40,11 @@ describe("storefront (fake store mode)", () => {
   it("verifies and fulfils a pearl pack once per purchase token", async () => {
     const t = await setup();
     try {
-      const ok = await t.call("POST", "/store/play/fulfill", { productId: "iom_pearls_650", purchaseToken: "fake:order-001" });
+      const ok = await t.call("POST", "/store/play/fulfill", { productId: "iom_pearls_650", purchaseToken: `fake:order-${t.tag}` });
       expect(ok.status).toBe(200);
       expect(ok.body).toMatchObject({ pearls: 650, consume: true });
       expect(await t.pearls()).toBe("650");
-      const replay = await t.call("POST", "/store/play/fulfill", { productId: "iom_pearls_650", purchaseToken: "fake:order-001" });
+      const replay = await t.call("POST", "/store/play/fulfill", { productId: "iom_pearls_650", purchaseToken: `fake:order-${t.tag}` });
       expect(replay).toMatchObject({ status: 400, body: { error: "PURCHASE_TOKEN_ALREADY_CONSUMED" } });
       const bad = await t.call("POST", "/store/play/fulfill", { productId: "iom_pearls_650", purchaseToken: "not-a-real-token" });
       expect(bad).toMatchObject({ status: 400, body: { error: "INVALID_PURCHASE_TOKEN" } });
@@ -56,14 +56,14 @@ describe("storefront (fake store mode)", () => {
     const t = await setup();
     try {
       const goldBefore = BigInt((await t.db.query<{ gold: string }>("SELECT gold FROM player_profiles WHERE user_id=$1", [t.userId])).rows[0]!.gold);
-      const r = await t.call("POST", "/store/play/fulfill", { productId: "iom_starter_pack", purchaseToken: "fake:starter-1" });
+      const r = await t.call("POST", "/store/play/fulfill", { productId: "iom_starter_pack", purchaseToken: `fake:starter1-${t.tag}` });
       expect(r.status).toBe(200);
       expect(r.body.consume).toBe(false);
       expect(r.body.store.owned).toEqual(expect.arrayContaining(["outfit.captain", "skin.tidepuck.coral"]));
       expect(r.body.store.oneTimeOwned).toEqual(["iom_starter_pack"]);
       const gold = BigInt((await t.db.query<{ gold: string }>("SELECT gold FROM player_profiles WHERE user_id=$1", [t.userId])).rows[0]!.gold);
       expect(gold - goldBefore).toBe(500n);
-      const again = await t.call("POST", "/store/play/fulfill", { productId: "iom_starter_pack", purchaseToken: "fake:starter-2" });
+      const again = await t.call("POST", "/store/play/fulfill", { productId: "iom_starter_pack", purchaseToken: `fake:starter2-${t.tag}` });
       expect(again).toMatchObject({ status: 409, body: { error: "ALREADY_OWNED" } });
       expect(await t.pearls()).toBe("300");
     } finally { await t.close(); }
