@@ -3,13 +3,16 @@ extends Node
 ## Chapter 1 "Washed Ashore" goal chain. Top mobile survival games always show
 ## exactly one next goal with live progress (Palmon, Whiteout Survival, LDoE);
 ## this drives the first 10 minutes: wreck -> bond -> gather -> fire ->
-## shelter, then Chapter 2: smoke inland -> Silas -> raft -> privateer hook. Reads state only; never grants
+## shelter, then Chapter 2: smoke inland -> Silas -> raft, Chapter 3 at sea,
+## Chapter 4: bottle -> choice -> dock -> Gull Rock -> crew -> tower cliffhanger. Reads state only; never grants
 ## items, so it is safe in live sessions.
 
 signal completed(step_id: String)
 
 const CHIME := "res://assets/rebuild/audio/impactSoft_medium_001.ogg"
-const CHAPTERS := {1: "CHAPTER 1 · WASHED ASHORE", 2: "CHAPTER 2 · THE STRANGER'S FIRE", 3: "CHAPTER 3 · RUN THE BLOCKADE", 4: "CHAPTER 4 · THE OPEN SEA"}
+const CHAPTERS := {1: "CHAPTER 1 · WASHED ASHORE", 2: "CHAPTER 2 · THE STRANGER'S FIRE", 3: "CHAPTER 3 · RUN THE BLOCKADE", 4: "CHAPTER 4 · THE SCATTERED CREW", 5: "CHAPTER 5 · THE CRYSTAL FLEET"}
+## The teaser chapter: a single "coming soon" goal shown as complete.
+const TEASER_CHAPTER := 5
 const STEPS := [
 	{"id": "wreck", "chapter": 1, "text": "Search the wreckage"},
 	{"id": "feed", "chapter": 1, "text": "Feed the injured creature"},
@@ -28,16 +31,26 @@ const STEPS := [
 	{"id": "launch", "chapter": 3, "text": "Set sail with Silas"},
 	{"id": "reef", "chapter": 3, "text": "Sail out past the reef marker"},
 	{"id": "privateer", "chapter": 3, "text": "Sink the UTC privateer"},
-	{"id": "hook", "chapter": 4, "text": "Chapter 4: the open sea (coming soon)"},
+	{"id": "bottle", "chapter": 4, "text": "Open the message in a bottle on the beach"},
+	{"id": "rescue_first", "chapter": 4, "text": "Choose who to save first"},
+	{"id": "dock", "chapter": 4, "text": "Build the Dock"},
+	{"id": "castaways", "chapter": 4, "text": "Sail from the dock: rescue the castaways"},
+	{"id": "gull_rock", "chapter": 4, "text": "Break the Gull Rock blockade"},
+	{"id": "muster", "chapter": 4, "text": "Muster the crew at Silas's fire"},
+	{"id": "watchtower", "chapter": 4, "text": "Build the Watchtower"},
+	{"id": "hook5", "chapter": 5, "text": "Chapter 5: The Crystal Fleet (coming soon)"},
 ]
 ## Milestones that make earlier gather goals moot once reached.
 const MILESTONES := ["campfire", "lean_to", "deliver"]
+## Story choices: never skipped by later progress.
+const CHOICES := ["crystal", "rescue_first"]
 
 var hud: SurvivalHud
 var companion: TidePuck
 var camp: CampBuilder
 var silas: SilasCamp
 var crystal: CrystalChoice
+var crew: ScatteredCrew
 ## Chapter 3 progress: 0 ashore, 1 sailing, 2 privateer engaged, 3 won.
 var sail_progress: Callable
 var index := 0
@@ -85,7 +98,21 @@ func _done(step: Dictionary) -> bool:
 			return _sail_stage() >= 2
 		"privateer":
 			return _sail_stage() >= 3
-		"hook":
+		"bottle":
+			return crew == null or crew.bottle_read
+		"rescue_first":
+			return crew == null or not crew.choice.is_empty()
+		"dock":
+			return camp != null and camp.placed.has("dock")
+		"castaways":
+			return crew != null and crew.voyage >= 2
+		"gull_rock":
+			return crew != null and crew.voyage >= 3
+		"muster":
+			return crew != null and crew.is_mustered
+		"watchtower":
+			return camp != null and camp.placed.has("watchtower")
+		"hook5":
 			return false
 	if step.has("item"):
 		return hud.count(step["item"]) >= need_for(step)
@@ -115,7 +142,7 @@ func _process(_delta: float) -> void:
 		return
 	# Steps can complete out of order (e.g. wood gathered before the bond).
 	# Story choices are never skipped by later builds.
-	while index < STEPS.size() and (_done(STEPS[index]) or (STEPS[index]["id"] != "crystal" and _later_built(index))):
+	while index < STEPS.size() and (_done(STEPS[index]) or (not STEPS[index]["id"] in CHOICES and _later_built(index))):
 		completed.emit(STEPS[index]["id"])
 		index += 1
 		if _audio and index > 0:
@@ -129,7 +156,7 @@ func _process(_delta: float) -> void:
 		text += "  %d/%d" % [mini(hud.count(step["item"]), need_for(step)), need_for(step)]
 	hud.objective = text
 	var chapter: int = step["chapter"]
-	hud.objective_chapter = CHAPTERS.get(chapter, CHAPTERS[4])
+	hud.objective_chapter = CHAPTERS.get(chapter, CHAPTERS[TEASER_CHAPTER])
 	var first := 0
 	var count := 0
 	for i in STEPS.size():
@@ -137,4 +164,4 @@ func _process(_delta: float) -> void:
 			if count == 0:
 				first = i
 			count += 1
-	hud.objective_progress = 1.0 if chapter == 4 else float(index - first) / float(maxi(count, 1))
+	hud.objective_progress = 1.0 if chapter == TEASER_CHAPTER else float(index - first) / float(maxi(count, 1))

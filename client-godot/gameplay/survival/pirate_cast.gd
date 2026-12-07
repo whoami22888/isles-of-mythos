@@ -15,6 +15,7 @@ const ROLES := {
 	"crew_bosun": ["Characters_Henry.glb", "free"],
 	"crew_gunner": ["Characters_Anne.glb", "free"],
 	"crew_hand": ["Characters_Henry.glb", "free"],
+	"crew_tideborn": ["Characters_Mako.glb", "free"],
 	"utc_officer": ["Characters_Captain_Barbarossa.glb", "utc"],
 	"utc_marine": ["Characters_Henry.glb", "utc"],
 	"utc_gunner": ["Characters_Anne.glb", "utc"],

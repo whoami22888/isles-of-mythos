@@ -20,6 +20,13 @@ const RECIPES := [
 	{"id": "lean_to", "label": "SHELTER", "name": "Lean-to", "cost": {"wood": 6, "fibre": 2},
 		"parts": [["tent-canvas.glb", 1.8, Vector3.ZERO, 0.0], ["bedroll.glb", 0.22, Vector3(0.0, 0.0, 0.0), 0.0]],
 		"line": "A roof of sailcloth from the wreck. Tonight we sleep dry."},
+	# Chapter 4 outpost (canon: Mill, Dock, Forge, Watchtower...). Gated by `unlocked`.
+	{"id": "dock", "label": "DOCK", "name": "Dock", "cost": {"wood": 10, "stone": 4}, "outpost": true,
+		"parts": [["res://assets/rebuild/kenney_pirate/structure-platform-dock.glb", 1.3, Vector3.ZERO, 0.0]],
+		"line": "A proper dock. Now the cutter has a home port."},
+	{"id": "watchtower", "label": "TOWER", "name": "Watchtower", "cost": {"wood": 12, "stone": 6, "fibre": 3}, "outpost": true,
+		"parts": [["res://assets/rebuild/kenney_pirate/tower-complete-small.glb", 5.2, Vector3.ZERO, 0.0]],
+		"line": "From up here you can see half the sea."},
 ]
 const PLACE_DISTANCE := 2.6
 ## Desaturated, darkened copy of the Kenney colormap (same UV atlas).
@@ -34,6 +41,10 @@ var live := false
 ## structure is placed when the server accepts (SurvivalLive.built).
 var server_build: Callable
 var placed: Dictionary = {}
+## recipe_id -> bool: whether the story has reached a gated (outpost) recipe.
+var unlocked: Callable
+## Shipwright perk (Chapter 4 choice "tobias"): outpost timber multiplier.
+var outpost_wood_scale := 1.0
 var _fire_lights: Array[OmniLight3D] = []
 var _clock := 0.0
 var _place_sound: AudioStream
@@ -43,14 +54,24 @@ func _ready() -> void:
 
 func next_recipe() -> Dictionary:
 	for recipe in RECIPES:
-		if not placed.has(recipe["id"]):
-			return recipe
+		if placed.has(recipe["id"]):
+			continue
+		if recipe.get("outpost", false) and not (unlocked.is_valid() and bool(unlocked.call(recipe["id"]))):
+			return {}
+		return recipe
 	return {}
+
+## Recipe cost after perks (the shipwright saves timber on outpost builds).
+func cost_of(recipe: Dictionary) -> Dictionary:
+	var cost: Dictionary = recipe.get("cost", {}).duplicate()
+	if recipe.get("outpost", false) and cost.has("wood"):
+		cost["wood"] = int(ceil(int(cost["wood"]) * outpost_wood_scale))
+	return cost
 
 func affordable(recipe: Dictionary) -> bool:
 	if recipe.is_empty():
 		return false
-	var cost: Dictionary = recipe["cost"]
+	var cost: Dictionary = cost_of(recipe)
 	for item in cost:
 		if hud.count(item) < int(cost[item]):
 			return false
@@ -63,7 +84,7 @@ func _process(delta: float) -> void:
 	hud.show_build = (not live or server_build.is_valid()) and not recipe.is_empty()
 	if hud.show_build:
 		hud.build_value = recipe["label"]
-		hud.build_caption = _cost_text(recipe["cost"])
+		hud.build_caption = _cost_text(cost_of(recipe))
 		hud.build_enabled = affordable(recipe)
 	_clock += delta
 	for i in _fire_lights.size():
@@ -82,13 +103,13 @@ func try_build() -> Node3D:
 	if recipe.is_empty() or (live and not server_build.is_valid()):
 		return null
 	if not affordable(recipe):
-		hud.toast("Need %s" % _cost_text(recipe["cost"]))
+		hud.toast("Need %s" % _cost_text(cost_of(recipe)))
 		return null
 	if live:
 		var at := player.global_position + player.flat_forward() * PLACE_DISTANCE
 		server_build.call(recipe["id"], at, atan2(-player.flat_forward().x, -player.flat_forward().z) + PI)
 		return null
-	var cost: Dictionary = recipe["cost"]
+	var cost: Dictionary = cost_of(recipe)
 	for item in cost:
 		hud.set_count(item, hud.count(item) - int(cost[item]), false)
 	var spot := player.global_position + player.flat_forward() * PLACE_DISTANCE
@@ -111,7 +132,8 @@ func place(recipe_id: String, spot: Vector3, yaw: float, animate := true) -> Nod
 	var delay := 0.0
 	var shared_fit := 1.0
 	for part in recipe["parts"]:
-		var model: Node3D = (load(KENNEY + part[0]) as PackedScene).instantiate()
+		var path: String = part[0] if str(part[0]).begins_with("res://") else KENNEY + part[0]
+		var model: Node3D = (load(path) as PackedScene).instantiate()
 		root.add_child(model)
 		# Kit pieces that snap together (frame + canvas) share one scale.
 		var fit: float = shared_fit if float(part[1]) <= 0.0 else float(part[1]) / maxf(model_height(model), 0.01)
@@ -119,7 +141,9 @@ func place(recipe_id: String, spot: Vector3, yaw: float, animate := true) -> Nod
 			shared_fit = fit
 		model.position = part[2] * fit
 		model.rotation.y = part[3]
-		weather(model, str(part[0]))
+		# The weathered atlas is the Survival Kit's; Pirate Kit pieces keep theirs.
+		if not str(part[0]).begins_with("res://"):
+			weather(model, str(part[0]))
 		# Sailcloth is a single-sided sheet: keep it double-sided PBR.
 		if not str(part[0]).contains("canvas"):
 			IslesArtDirection.apply(model, -IslesArtDirection.sun_rays())

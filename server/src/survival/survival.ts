@@ -7,7 +7,7 @@ import { PASS_XP, type PassReward } from "../storefront/catalog.js";
 import { StoreError, Storefront, grantRewardInTx, inTx } from "../storefront/store.js";
 
 /**
- * Live-mode survival loop (Chapters 1-3). The client plays the scenes; the
+ * Live-mode survival loop (Chapters 1-4). The client plays the scenes; the
  * server owns what has economic or story weight: resources spent on the camp
  * and the raft, the companion's hauls (server-timed), and the chapter
  * milestones with their one-time rewards.
@@ -19,7 +19,19 @@ export const FIBRE = "resource.herb"; // shown as "fibre" in the survival HUD
 export const CAMP_RECIPES: Record<string, Inventory> = {
   campfire: { [WOOD]: 3, [STONE]: 2 },
   lean_to: { [WOOD]: 6, [FIBRE]: 2 },
+  // Chapter 4 outpost (docs/design/chapter4.md).
+  dock: { [WOOD]: 10, [STONE]: 4 },
+  watchtower: { [WOOD]: 12, [STONE]: 6, [FIBRE]: 3 },
 };
+/** Outpost builds: the shipwright saves a quarter of the timber. */
+export const OUTPOST = new Set(["dock", "watchtower"]);
+
+/** Build price after the Chapter 4 "rescue_first" perk. */
+export function buildCost(structureId: string, rescueFirst: string | undefined): Inventory {
+  const recipe = { ...CAMP_RECIPES[structureId] };
+  if (OUTPOST.has(structureId) && rescueFirst === "tobias" && recipe[WOOD]) recipe[WOOD] = Math.ceil(recipe[WOOD] * 0.75);
+  return recipe;
+}
 
 /** Raft price follows the wreck-crystal choice (Silas's trust). */
 export function raftCost(choice: string | undefined): Inventory {
@@ -40,10 +52,48 @@ export const CHAPTER_STEPS: Record<string, { after: string[]; via: "client" | "c
   launch: { after: ["deliver"], via: "client" },
   reef: { after: ["launch"], via: "client" },
   privateer: { after: ["reef"], via: "client" },
+  // Chapter 4: The Scattered Crew.
+  bottle: { after: ["privateer"], via: "client" },
+  rescue_first: { after: ["bottle"], via: "client" },
+  dock: { after: ["rescue_first"], via: "camp" },
+  castaways: { after: ["dock"], via: "client" },
+  gull_rock: { after: ["castaways"], via: "client" },
+  muster: { after: ["gull_rock"], via: "client" },
+  watchtower: { after: ["muster"], via: "camp" },
 };
 
 /** The sea battle cannot be "won" faster than this after reaching the reef. */
 export const MIN_BATTLE_SECONDS = 20;
+
+/** Client-timed sea milestones: minimum seconds after the step they follow. */
+export const TIMED_STEPS: Record<string, { since: string; seconds: number; error: string }> = {
+  privateer: { since: "reef", seconds: MIN_BATTLE_SECONDS, error: "BATTLE_TOO_SHORT" },
+  castaways: { since: "dock", seconds: 45, error: "RESCUE_TOO_SHORT" },
+  gull_rock: { since: "castaways", seconds: 20, error: "BATTLE_TOO_SHORT" },
+};
+
+/**
+ * Timed voyages with a weekly best-time board. The client sails them, so the
+ * server re-derives the stars from the time, enforces a floor and keeps the
+ * runs for the Warden; it never pays currency for a time.
+ */
+export const VOYAGES: Record<string, { afterStep: string; minSeconds: number; starTimes: [number, number]; threeStarCosmetic: string }> = {
+  gull_rock: { afterStep: "castaways", minSeconds: 45, starTimes: [90, 150], threeStarCosmetic: "sail.gullrock_gold" },
+};
+
+export function voyageStars(voyageId: string, seconds: number): number {
+  const v = VOYAGES[voyageId];
+  if (!v) return 0;
+  return seconds < v.starTimes[0] ? 3 : seconds < v.starTimes[1] ? 2 : 1;
+}
+
+/** Monday 00:00 UTC of the week containing `now` (board key). */
+export function weekStart(now: Date): string {
+  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+  return d.toISOString().slice(0, 10);
+}
+
 /**
  * The battle runs on the client, so the server cannot yet prove a victory.
  * Until it can (server-simulated broadsides), the live privateer milestone
@@ -87,10 +137,12 @@ export class Survival {
       if (done.has(stepId)) return { stepId, replayed: true, passXp: 0 };
       this.requireAfter(done, rule.after);
       if (stepId === "crystal" && !(await this.choice(tx, userId))) throw new StoreError("CHOICE_REQUIRED", 409);
-      if (stepId === "privateer") {
-        const reef = await tx.query<{ completed_at: Date }>("SELECT completed_at FROM survival_chapter_steps WHERE user_id=$1 AND step_id='reef'", [userId]);
-        const seconds = (now.getTime() - reef.rows[0].completed_at.getTime()) / 1000;
-        if (seconds < MIN_BATTLE_SECONDS) throw new StoreError("BATTLE_TOO_SHORT", 409);
+      if (stepId === "rescue_first" && !(await this.choice(tx, userId, "rescue_first"))) throw new StoreError("CHOICE_REQUIRED", 409);
+      const timed = Object.hasOwn(TIMED_STEPS, stepId) ? TIMED_STEPS[stepId] : undefined;
+      if (timed) {
+        const since = await tx.query<{ completed_at: Date }>("SELECT completed_at FROM survival_chapter_steps WHERE user_id=$1 AND step_id=$2", [userId, timed.since]);
+        const seconds = (now.getTime() - since.rows[0].completed_at.getTime()) / 1000;
+        if (seconds < timed.seconds) throw new StoreError(timed.error, 409);
       }
       if (stepId === "feed") {
         await tx.query("INSERT INTO survival_companion(user_id) VALUES($1) ON CONFLICT DO NOTHING", [userId]);
@@ -103,6 +155,56 @@ export class Survival {
     });
   }
 
+  /**
+   * Records a timed voyage run. Stars come from the time (not the client);
+   * runs under the floor are refused. A 3-star run grants the voyage's
+   * cosmetic once. Returns this week's best for the player.
+   */
+  async recordVoyage(userId: string, voyageId: string, seconds: number, now = new Date()) {
+    const voyage = Object.hasOwn(VOYAGES, voyageId) ? VOYAGES[voyageId] : undefined;
+    if (!voyage) throw new StoreError("UNKNOWN_VOYAGE", 400);
+    if (!Number.isFinite(seconds) || seconds < voyage.minSeconds) throw new StoreError("RUN_TOO_FAST", 409);
+    const stars = voyageStars(voyageId, seconds);
+    const week = weekStart(now);
+    return inTx(this.db, async (tx) => {
+      await this.lock(tx, userId);
+      const done = await this.doneSteps(tx, userId);
+      this.requireAfter(done, [voyage.afterStep]);
+      const r = await tx.query<{ best_seconds: number; stars: number; runs: number }>(
+        `INSERT INTO survival_voyage_records(user_id,voyage_id,week_start,best_seconds,stars,runs,updated_at)
+         VALUES($1,$2,$3,$4,$5,1,$6)
+         ON CONFLICT (user_id,voyage_id,week_start) DO UPDATE SET
+           best_seconds=LEAST(survival_voyage_records.best_seconds, EXCLUDED.best_seconds),
+           stars=GREATEST(survival_voyage_records.stars, EXCLUDED.stars),
+           runs=survival_voyage_records.runs+1, updated_at=EXCLUDED.updated_at
+         RETURNING best_seconds, stars, runs`,
+        [userId, voyageId, week, seconds, stars, now]);
+      await tx.query("INSERT INTO survival_voyage_runs(user_id,voyage_id,seconds,stars,created_at) VALUES($1,$2,$3,$4,$5)", [userId, voyageId, seconds, stars, now]);
+      let cosmeticGranted = false;
+      if (stars === 3) {
+        const owned = await tx.query("SELECT 1 FROM player_cosmetics WHERE user_id=$1 AND item_id=$2", [userId, voyage.threeStarCosmetic]);
+        if (!owned.rows[0]) {
+          await grantRewardInTx(tx, userId, { cosmetic: voyage.threeStarCosmetic }, `voyage.${voyageId}.three_star`);
+          cosmeticGranted = true;
+        }
+      }
+      const row = r.rows[0];
+      return { voyageId, stars, week, best: { seconds: Number(row.best_seconds), stars: row.stars, runs: row.runs }, cosmeticGranted };
+    });
+  }
+
+  /** This week's top runs for a voyage (best time per player). */
+  async voyageBoard(voyageId: string, now = new Date(), limit = 20) {
+    if (!Object.hasOwn(VOYAGES, voyageId)) throw new StoreError("UNKNOWN_VOYAGE", 400);
+    const week = weekStart(now);
+    const { rows } = await this.db.query<{ user_id: string; display_name: string | null; best_seconds: number; stars: number }>(
+      `SELECT r.user_id, u.username AS display_name, r.best_seconds, r.stars FROM survival_voyage_records r
+       JOIN users u ON u.id=r.user_id
+       WHERE r.voyage_id=$1 AND r.week_start=$2 AND NOT r.hidden
+       ORDER BY r.best_seconds, r.updated_at LIMIT $3`, [voyageId, week, limit]);
+    return { voyageId, week, entries: rows.map((r, i) => ({ rank: i + 1, name: r.display_name ?? "Captain", seconds: Number(r.best_seconds), stars: r.stars })) };
+  }
+
   /** Builds a camp structure: spends its recipe from the server inventory. */
   async build(userId: string, structureId: string, x: number, z: number, yaw: number, now = new Date()) {
     // Own properties only: "constructor" / "__proto__" are not recipes.
@@ -112,7 +214,10 @@ export class Survival {
       await this.lock(tx, userId);
       const exists = await tx.query("SELECT 1 FROM survival_camp_structures WHERE user_id=$1 AND structure_id=$2", [userId, structureId]);
       if (exists.rows[0]) throw new StoreError("ALREADY_BUILT", 409);
-      const inventory = await this.spend(tx, userId, recipe, `survival.build.${structureId}`);
+      const rule = Object.hasOwn(CHAPTER_STEPS, structureId) ? CHAPTER_STEPS[structureId] : undefined;
+      if (rule) this.requireAfter(await this.doneSteps(tx, userId), rule.after);
+      const cost = OUTPOST.has(structureId) ? buildCost(structureId, await this.choice(tx, userId, "rescue_first")) : recipe;
+      const inventory = await this.spend(tx, userId, cost, `survival.build.${structureId}`);
       await tx.query("INSERT INTO survival_camp_structures(user_id,structure_id,x,z,yaw) VALUES($1,$2,$3,$4,$5)", [userId, structureId, x, z, yaw]);
       const passXp = await this.record(tx, userId, structureId, now);
       return { structureId, inventory, passXp };
@@ -170,8 +275,8 @@ export class Survival {
     if (missing.length > 0) throw new StoreError("STEP_OUT_OF_ORDER", 409);
   }
 
-  private async choice(q: Pool | Tx, userId: string): Promise<string | undefined> {
-    const r = await q.query<{ value: string }>("SELECT value FROM player_story_choices WHERE user_id=$1 AND choice_id='wreck_crystal'", [userId]);
+  private async choice(q: Pool | Tx, userId: string, choiceId = "wreck_crystal"): Promise<string | undefined> {
+    const r = await q.query<{ value: string }>("SELECT value FROM player_story_choices WHERE user_id=$1 AND choice_id=$2", [userId, choiceId]);
     return r.rows[0]?.value;
   }
 
@@ -234,6 +339,16 @@ export function registerSurvivalRoutes(app: FastifyInstance, db: Pool, players: 
     schema: { ...auth, body: { type: "object", additionalProperties: false, required: ["structureId", "x", "z"], properties: { structureId: { type: "string", pattern: "^[a-z_]{1,32}$" }, x: { type: "number", minimum: -500, maximum: 500 }, z: { type: "number", minimum: -500, maximum: 500 }, yaw: { type: "number", minimum: -10, maximum: 10 } } } },
     config: { rateLimit: { max: 20, timeWindow: "1 minute" } },
   }, (request, reply) => run(request, reply, (u) => survival.build(u, request.body.structureId, request.body.x, request.body.z, request.body.yaw ?? 0), true));
+
+  app.post<{ Body: { voyageId: string; seconds: number; stars?: number } }>("/survival/voyage", {
+    schema: { ...auth, body: { type: "object", additionalProperties: false, required: ["voyageId", "seconds"], properties: { voyageId: { type: "string", pattern: "^[a-z_]{1,32}$" }, seconds: { type: "number", minimum: 0, maximum: 86400 }, stars: { type: "integer", minimum: 0, maximum: 3 } } } },
+    config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
+  }, (request, reply) => run(request, reply, (u) => survival.recordVoyage(u, request.body.voyageId, request.body.seconds), true));
+
+  app.get<{ Querystring: { voyageId?: string } }>("/survival/voyage/board", {
+    schema: { ...auth, querystring: { type: "object", additionalProperties: false, properties: { voyageId: { type: "string", pattern: "^[a-z_]{1,32}$" } } } },
+    config: { rateLimit: { max: 30, timeWindow: "1 minute" } },
+  }, (request, reply) => run(request, reply, () => survival.voyageBoard(request.query.voyageId ?? "gull_rock")));
 
   app.post("/survival/raft/deliver", { schema: auth, config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, (request, reply) => run(request, reply, (u) => survival.deliverRaft(u), true));
 
