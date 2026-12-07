@@ -336,21 +336,6 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     recordHttpResponse(reply.statusCode);
   });
 
-  // Maintenance mode (admin game setting): non-admin gameplay writes are refused with 503.
-  // Auth, admin console, health and reads stay available so admins can sign in and turn it off.
-  app.addHook("preHandler", async (request, reply) => {
-    if (!gameSettings().maintenanceMode) return;
-    if (request.method === "GET" || request.method === "HEAD" || request.method === "OPTIONS") return;
-    const path = request.url.split("?")[0];
-    if (path.startsWith("/auth/") || path.startsWith("/admin")) return;
-    try {
-      await request.jwtVerify();
-      const sub = (request.user as { sub?: unknown }).sub;
-      if (typeof sub === "string" && await adminStore.isAdmin(sub)) return;
-    } catch { /* not signed in: treated as non-admin */ }
-    return reply.code(503).send({ error: "MAINTENANCE", message: "The game is in maintenance. Please try again soon." });
-  });
-
   app.setErrorHandler((error, request, reply) => {
     const statusCode = error !== null && typeof error === "object" && "statusCode" in error
       && typeof error.statusCode === "number" && error.statusCode >= 400 && error.statusCode < 600
@@ -531,6 +516,23 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     },
   });
   await app.register(rateLimit, { max: 120, timeWindow: "1 minute" });
+
+  // Maintenance mode (admin game setting), registered after the global rate limiter so its per-request
+  // authorization lookup is always rate-limited. Non-admin gameplay writes are refused with 503.
+  // Auth, admin console, health and reads stay available so admins can sign in and turn it off.
+  app.addHook("preHandler", async (request, reply) => {
+    if (!gameSettings().maintenanceMode) return;
+    if (request.method === "GET" || request.method === "HEAD" || request.method === "OPTIONS") return;
+    const path = request.url.split("?")[0];
+    if (path.startsWith("/auth/") || path.startsWith("/admin")) return;
+    try {
+      await request.jwtVerify();
+      const sub = (request.user as { sub?: unknown }).sub;
+      if (typeof sub === "string" && await adminStore.isAdmin(sub)) return;
+    } catch { /* not signed in: treated as non-admin */ }
+    return reply.code(503).send({ error: "MAINTENANCE", message: "The game is in maintenance. Please try again soon." });
+  });
+
   await app.register(swagger, {
     openapi: {
       openapi: "3.1.0",
