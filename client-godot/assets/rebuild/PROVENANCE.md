@@ -1,0 +1,85 @@
+# Survival rebuild asset provenance
+
+Assets used by `client-godot/gameplay/survival/` (first-person survival island) and the rebuilt opening. Every file is CC0-1.0 (public domain; commercial redistribution allowed; no attribution required). SHA-256 values are of the bytes committed in this tree. Godot 4.7.2 imports them with the default scene importer. Downloads were made on 7 Dec 2026 (AEDT).
+
+## Kenney Survival Kit 2.0 (CC0-1.0) — `kenney_survival/`
+
+- Author: Kenney (www.kenney.nl). Page: https://kenney.nl/assets/survival-kit
+- Bytes from the opengameart mirror (`kenney_survival-kit.zip`), archive SHA-256 `c3586341b5932c87eb43d75d915434f47daed168b17ed36a03e8ca9977c7443e` (1,948,174 bytes). Licence text: `kenney_survival/License.txt`.
+- Used for: first-person tool viewmodels (axe / pickaxe, base + upgraded tiers), resource drops that fly to the HUD, the felled-tree stump.
+
+| File | SHA-256 |
+| --- | --- |
+| tool-axe.glb | de5c6cc51cdb5bcfad8bd7128b7ff0e37a34e6f4f8deddec82bb8634c25cc20d |
+| tool-axe-upgraded.glb | 18ffed02c818a25bc0a87609ccebdf3c55e238131efa2c50bdd6991fc6a2d8f2 |
+| tool-pickaxe.glb | 2b77a238b8666338094d83fc5561984643c335c49ccacd9e0e0a50fb2849c542 |
+| tool-pickaxe-upgraded.glb | 3a42ad099f37fc064e5c87c7331a4ef96e12b100d6c2e6dc69241085a94c2105 |
+| resource-wood.glb | 1d5f559da9432f89bd323731ef76b60372e0deb261a96d0da8d5af570c485d80 |
+| resource-stone.glb | c0ad4ecc890f99dc7c62da067824e31de0f0515de4437e73d8690136bd06e3c0 |
+| resource-stone-large.glb | 6faf73c4998d253f944c0f2372cbd770b2780dd45248221537bf9983d55e0323 |
+| resource-planks.glb | d3804257474a3baab7ac067be91de5c3d6d18d5803775dc876cb6d9442c30873 |
+| tree-trunk.glb | 4f833d091adbae0af77ab78783e4717b53a918c512c59e46612936ea42f22b8f |
+| chest.glb | 84b03023e425cc1f96c6d0b0f352608be9e8e01b112790e6b00b8651bf84379b |
+| Textures/colormap.png | 6ca023be9f12e8c2358fcf94320c8a894b4c05a3dd0bad1f5c268312053caca1 |
+
+## Kenney Impact Sounds (CC0-1.0) — `audio/`
+
+- Author: Kenney. Page: https://kenney.nl/assets/impact-sounds (CC0 1.0).
+- kenney.nl served an HTML page instead of the zip from the box, so the individual OGGs were taken from the CC0 mirror https://cc0-sounds.exi.software . `impactWood_medium_000.ogg` and `impactSoft_medium_001.ogg` were checked against Kenney's published hashes and match. Files are unmodified.
+
+| File | SHA-256 |
+| --- | --- |
+| impactWood_heavy_000.ogg | 15ff82332f342c30e469215539e1cc57e11b221aa2cf7e11e811d313a9927f3d |
+| impactWood_heavy_001.ogg | f1b07a53ac10c615fff9ba470511fdeb722b5902e1a8520759fc20ad6f546015 |
+| impactWood_heavy_002.ogg | ce1e06f2a05f2634c645cb72f6a1623e64bc2d92be34917430a61031fb6597d4 |
+| impactWood_medium_000.ogg | 1723a9fd25103ed41af06054814e84e65f4a772bac86ab2dc927da93d9592ff5 |
+| impactPlank_medium_000.ogg | 8403cd7a043f0391574c88c55dd205743725b5363d2407f6de145f201690b68f |
+| impactMining_000.ogg | 36b4ea107222d073c67ca64dde26944975609202d5090b2f2021213c1a7e35cd |
+| impactMining_001.ogg | 61235a18de3f3d92118235398222dbf51d448f1be70b1c8bc962b10b86f2d9c6 |
+| impactMining_002.ogg | 059558ec751115ca6b1441e00f0adc837c1a3eeb0a066b109e0fd879fc5d0b0c |
+| impactSoft_heavy_000.ogg | 49e7ca88743fca974bb8676ea138b751cfd8f9033b5e7af8736c2a215d6edbc1 |
+| impactSoft_medium_001.ogg | 7642a4fd43e547afe4f7adfadb3dabb681c0ff512f52c1674bae30a726841faf |
+| footstep_grass_000.ogg | 9d49497777405d78d7cf7f2888e28277f3a23192300cfd1d79d54876b20f479f |
+| footstep_grass_001.ogg | fb28781bd22b2eefdc14077f1adf5c94d7fe9c3a130194633b55f3e0d39d9f04 |
+| footstep_grass_002.ogg | 73a520139f5be716a403bfe9c80e0e94d1e61d8e9de04a354b336392164b53dc |
+| footstep_grass_003.ogg | 0546e1d8ab2def714425701a18bd34c5ee2794b12e858e5b595aabcf38a34137 |
+| footstep_wood_000.ogg | 5f1c252942a220d658121bd9417448cd19649ded9fff2ff15f6e50899373ce8e |
+| footstep_wood_001.ogg | e4f68e1c9fd55b4dc8ca89ed2bbab6f200171bc54bdc18aa96b80d8e7336f462 |
+
+## Quaternius Ultimate Modular Men (CC0-1.0) — `quaternius_umc/`
+
+- Author: Quaternius (https://quaternius.com). Distributed from the author's public Google Drive folder linked on quaternius.com. Licence text: `quaternius_umc/License.txt` (CC0 1.0 Universal).
+- Rigged, animated humanoids (Idle, Walk, Run, Interact, Sword_Slash, Wave, Death and more). Used for the third-person player body and the intro crew.
+
+| File | SHA-256 |
+| --- | --- |
+| Adventurer.glb | 3e7dce335b547e74391048f9f08d9c5d05392bb4126f28f96581e8dc1f0e7707 |
+| Beach.glb | 61e9ceef261545b1c747fa9287c2925c49e60cfbb7ea28515103418a3d30fed4 |
+| Casual_2.glb | 7a00df7e016b36df687d68f6c2fdeb3d4c337957767fada5e0f4375319adcb01 |
+| Farmer.glb | 71b10e9af3d8b86db6ab9d2afa94ee51d121124f989007dcbb886f639951cc14 |
+| King.glb | fe062df9a7c865f422b6c9b55046ff2fa2692cb4a52087ca7505f98b9becebd8 |
+
+## Quaternius Pirate Kit, Nov 2023 (CC0-1.0) — `quaternius_pirate/`
+
+- Author: Quaternius. Same distribution channel as above; licence CC0 1.0 (see `LICENSES/CC0-1.0-Quaternius-*.txt`).
+- The kit ships glTF + PNG atlas; each model was packed to a single GLB with `@gltf-transform/cli` 4.5.1 (`gltf-transform copy`), geometry and textures unchanged.
+
+| File | SHA-256 |
+| --- | --- |
+| Ship_Large.glb | e587002199014c3967e7c2677e11ffe7b26750f07705221b3f8b7291dbcd1b0b |
+| Enemy_Tentacle.glb | fe9c017a5d675f348ce12f93e9ab68dbd22fdc940d98a95e2751a11be8ed3366 |
+| Prop_Cannon.glb | d58fd628b4adca7143eb821c3e15de6acb86e1a00443e82f18d67bb5d89dd26d |
+| Prop_Barrel.glb | 71f684bc035bca0ab012e474ed486bbca24112dba4541d16587b09d6bc67e9a9 |
+
+## Grab3D Palm Tree, light version (CC0-1.0) — `palms/`
+
+- Page: https://grab3d.com/models/nature/palm-tree/ ("Free under CC0 for personal and commercial use, no attribution", CC0 1.0). Light GLB, 11,306 triangles, 1K textures. Grab3D says origin details are in the LICENSE.txt / manifest.json of its pack ZIPs, which were not downloaded.
+- `grab3d-palm-tree-light.glb` SHA-256 `2dcf8c1d26a44c8c3b70e5befe1f2d8407853de1e282a4ee412c75ed2a623c3e` (unmodified; Godot extracts the two embedded JPGs on import).
+- `palm_bark_graded.jpg` SHA-256 `047995b841dc2c3b51a50825d4f78294e7af2832111b9572b6e5333cc9532a64` is our colour grade of the embedded base colour (salmon trunk pulled toward grey-brown bark); applied at runtime as a material override.
+
+## Poly Haven fern_02 (CC0-1.0) — `polyhaven/`
+
+- Page: https://polyhaven.com/a/fern_02 . Licence CC0 (`LICENSES/CC0-1.0-PolyHaven.txt`). 1K glTF from the Poly Haven API packed to GLB with gltf-transform 4.5.1.
+- `fern_02.glb` SHA-256 `9353c371ad4b89e4560417cd1d9bd3efbf133c031058f7fbef2970a63f059846`. Used as the fibre bush.
+
+Rocks and ore reuse the already-admitted Poly Haven `coast_rocks_05` bounded LOD (`assets/external/generated/bounded_lods/coast_rocks_05.glb`); the ore is the same mesh with a rust tint at runtime.

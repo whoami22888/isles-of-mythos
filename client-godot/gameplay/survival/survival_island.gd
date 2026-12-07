@@ -1,0 +1,361 @@
+extends Node3D
+## Isles of Mythos survival foundation (t277u rebuild): first-person walking
+## on the coastal bay, Palmon-style hold/auto harvesting, canopy fade under
+## trees, phone HUD. Offline it is a local sandbox (screenshots, tests,
+## design iteration). With an authenticated session the server stays the
+## authority: movement is the existing `move` intent, gathering is the
+## existing `gather_resource` intent on server resources, and the HUD shows
+## the server inventory.
+
+const BAY_SCENE := "res://scenes/realistic_coastal_slice.tscn"
+const Protocol := preload("res://gameplay/vertical_slice_protocol.gd")
+const PIRATE := "res://assets/rebuild/quaternius_pirate/"
+const KENNEY := "res://assets/rebuild/kenney_survival/"
+const AUDIO := "res://assets/rebuild/audio/"
+const PALM := "res://assets/rebuild/palms/grab3d-palm-tree-light.glb"
+const ROCK := "res://assets/external/generated/bounded_lods/coast_rocks_05.glb"
+## The Grab3D palm texture is a saturated salmon; pull it toward weathered
+## grey-brown bark so it sits with the Poly Haven rocks and cliffs.
+const PALM_TINT := Color(0.92, 0.9, 0.86)
+const PALM_BARK := preload("res://assets/rebuild/palms/palm_bark_graded.jpg")
+const FERN := "res://assets/rebuild/polyhaven/fern_02.glb"
+const SPAWN_LOCAL := Vector3(1.5, 0.0, 2.2)
+const CHUNK_SIZE := 32.0
+const COASTAL_CHUNK_ANCHOR := Vector3(0.0, 0.0, 7.0)
+const MOVE_INTERVAL := 0.08
+
+var bay: Node3D
+var player: SurvivalPlayer
+var hud: SurvivalHud
+var harvest: HarvestController
+var canopy: CanopyFader
+var _wood_sounds: Array[AudioStream] = []
+var _stone_sounds: Array[AudioStream] = []
+var _scale_cache: Dictionary = {}
+# Session (optional)
+var _endpoint := ""
+var _token := ""
+var _refresh := ""
+var _client: Node
+var _move_clock := 0.0
+var _server_nodes: Dictionary = {}
+var _chunk := Vector2i(999999, 999999)
+
+func begin_authenticated_session(endpoint: String, token: String, refresh_token: String = "") -> void:
+	_endpoint = endpoint
+	_token = token
+	_refresh = refresh_token
+
+func _ready() -> void:
+	for f in ["impactWood_heavy_000", "impactWood_heavy_001", "impactWood_heavy_002", "impactWood_medium_000"]:
+		_wood_sounds.append(load(AUDIO + f + ".ogg"))
+	for f in ["impactMining_000", "impactMining_001", "impactMining_002"]:
+		_stone_sounds.append(load(AUDIO + f + ".ogg"))
+	bay = (load(BAY_SCENE) as PackedScene).instantiate()
+	bay.name = "Bay"
+	add_child(bay)
+	_tune_bay()
+	player = SurvivalPlayer.new()
+	player.name = "Player"
+	add_child(player)
+	player.height_at = func(x: float, z: float) -> float: return maxf(bay.terrain_height_at(x, z), bay.water_level() - 0.45)
+	player.walkable = func(x: float, z: float) -> bool: return bay.terrain_height_at(x, z) > bay.water_level() - 0.55
+	player.global_position = bay.to_global(SPAWN_LOCAL)
+	player.global_position.y = player.height_at.call(player.global_position.x, player.global_position.z)
+	player.yaw = PI * 1.4
+	var layer := CanvasLayer.new()
+	layer.name = "HudLayer"
+	add_child(layer)
+	hud = SurvivalHud.new()
+	hud.name = "SurvivalHud"
+	layer.add_child(hud)
+	harvest = HarvestController.new()
+	harvest.name = "Harvest"
+	harvest.player = player
+	harvest.hud = hud
+	add_child(harvest)
+	canopy = CanopyFader.new()
+	canopy.name = "CanopyFader"
+	canopy.player = player
+	add_child(canopy)
+	hud.look_dragged.connect(player.add_look)
+	hud.action_held.connect(func(h: bool) -> void: harvest.held = h)
+	hud.view_toggled.connect(player.toggle_view)
+	hud.auto_work_toggled.connect(func(on: bool) -> void: harvest.auto_work = on)
+	player.view_mode_changed.connect(func(fp: bool) -> void: hud.first_person = fp)
+	hud.camp_requested.connect(_open_camp)
+	_populate_offline_world()
+	_refresh_obstacles()
+	if not _token.is_empty():
+		_start_session()
+
+func _tune_bay() -> void:
+	for camera_name in ["gameplay_camera", "cinematic_camera"]:
+		var camera = bay.get(camera_name)
+		if camera is Camera3D:
+			(camera as Camera3D).current = false
+	# The procedural palm multimesh cannot fade or be chopped; the survival
+	# scene replaces it with real harvestable palms.
+	# The procedural huts and pier read as toy blocks at first-person range;
+	# a castaway landing site starts empty and the player builds the camp.
+	for dressing in ["TropicalBayDressing/TropicalPalmGrove", "TropicalBayDressing/TropicalGrassTufts", "TropicalBayDressing/BeachSettlement"]:
+		var grove := bay.get_node_or_null(dressing)
+		if grove:
+			grove.visible = false
+	var ship = bay.get("ship_focal")
+	if ship is Node3D:
+		(ship as Node3D).position = Vector3(-17.0, (ship as Node3D).position.y, -9.0)
+		var water := bay.get_node_or_null("ShallowToDeepWater") as MeshInstance3D
+		if water and water.material_override is ShaderMaterial:
+			(water.material_override as ShaderMaterial).set_shader_parameter("wake_strength", 0.0)
+
+func _height_local(local: Vector3) -> Vector3:
+	var world := bay.to_global(local)
+	world.y = bay.terrain_height_at(world.x, world.z)
+	return world
+
+## Scale an imported model so its height matches `target_height` metres.
+func _fit_scale(path: String, target_height: float) -> float:
+	if not _scale_cache.has(path):
+		var probe: Node3D = (load(path) as PackedScene).instantiate()
+		var aabb := _model_aabb(probe, Transform3D.IDENTITY)
+		probe.free()
+		_scale_cache[path] = aabb.size.y
+	var size: float = _scale_cache[path]
+	return target_height / size if size > 0.01 else 1.0
+
+func _model_aabb(node: Node, xform: Transform3D) -> AABB:
+	var result := AABB()
+	var first := true
+	var local := xform
+	if node is Node3D:
+		local = xform * (node as Node3D).transform
+	if node is VisualInstance3D:
+		var box := local * (node as VisualInstance3D).get_aabb()
+		result = box
+		first = false
+	for child in node.get_children():
+		var sub := _model_aabb(child, local)
+		if sub.size == Vector3.ZERO:
+			continue
+		result = sub if first else result.merge(sub)
+		first = false
+	return result
+
+func spawn_node(family: String, path: String, world_position: Vector3, height: float, yaw: float) -> HarvestNode:
+	var node := HarvestNode.new()
+	node.family = family
+	match family:
+		"palm", "tree":
+			node.item_id = "wood"
+			node.display_name = "Palm" if family == "palm" else "Tree"
+			node.max_health = 6.0
+			node.base_yield = 3
+			node.collision_radius = 0.55
+		"rock":
+			node.item_id = "stone"
+			node.display_name = "Rock"
+			node.max_health = 7.0
+			node.base_yield = 3
+			node.collision_radius = 0.8
+		"ore":
+			node.item_id = "iron"
+			node.display_name = "Iron vein"
+			node.max_health = 10.0
+			node.base_yield = 2
+			node.tier_required = 2
+			node.collision_radius = 0.8
+		"bush":
+			node.item_id = "fibre"
+			node.display_name = "Fibre bush"
+			node.max_health = 2.0
+			node.base_yield = 2
+			node.collision_radius = 0.2
+	add_child(node)
+	node.global_position = world_position
+	node.rotation.y = yaw
+	var sounds: Array[AudioStream] = _wood_sounds if node.item_id in ["wood", "fibre"] else _stone_sounds
+	node.setup(load(path), _fit_scale(path, height), sounds)
+	if family == "palm":
+		_tint(node, PALM_TINT)
+	node.add_to_group("harvest_node")
+	return node
+
+func _populate_offline_world() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7277
+	# Hand-placed grove right off the landing beach, then a scattered forest.
+	var grove := [
+		Vector3(-1.8, 0, 5.2), Vector3(0.6, 0, 6.6), Vector3(3.4, 0, 5.4), Vector3(-4.2, 0, 7.4),
+		Vector3(5.6, 0, 8.2), Vector3(-0.8, 0, 9.4), Vector3(2.8, 0, 10.6), Vector3(-6.2, 0, 4.8),
+	]
+	# Scattered forest behind the grove, kept at least 3 m apart so the
+	# first-person view reads as a beach treeline, not a wall of trunks.
+	var tries := 0
+	while grove.size() < 20 and tries < 400:
+		tries += 1
+		var candidate := Vector3(rng.randf_range(-18, 18), 0, rng.randf_range(8, 20))
+		var clear := true
+		for other in grove:
+			if Vector2(other.x - candidate.x, other.z - candidate.z).length() < 3.0:
+				clear = false
+				break
+		if clear:
+			grove.append(candidate)
+	for i in grove.size():
+		var local: Vector3 = grove[i]
+		var world := _height_local(local)
+		if world.y < bay.water_level() + 0.25:
+			continue
+		spawn_node("palm", PALM, world, rng.randf_range(5.8, 7.6), rng.randf_range(0, TAU))
+	for local in [Vector3(5.2, 0, 2.8), Vector3(-5.0, 0, 2.6), Vector3(8.5, 0, 5.0), Vector3(-9.0, 0, 6.0)]:
+		var world := _height_local(local)
+		spawn_node("rock", ROCK, world, rng.randf_range(1.0, 1.4), rng.randf_range(0, TAU))
+	var ore := spawn_node("ore", ROCK, _height_local(Vector3(11.0, 0, 9.0)), 1.5, 0.4)
+	# Iron vein: same photogrammetry rock, rust-stained so it reads as ore.
+	_tint(ore, Color(0.62, 0.42, 0.34))
+	for local in [Vector3(-2.6, 0, 3.4), Vector3(1.2, 0, 4.2), Vector3(4.4, 0, 4.0)]:
+		spawn_node("bush", FERN, _height_local(local), 0.9, rng.randf_range(0, TAU))
+	# Camp props: the landing spot reads as a place to build, not an empty plane.
+
+func _tint(root: Node, tint: Color) -> void:
+	for child in root.find_children("*", "MeshInstance3D", true, false):
+		var mesh_instance := child as MeshInstance3D
+		for i in mesh_instance.get_surface_override_material_count():
+			var source := mesh_instance.get_active_material(i) as BaseMaterial3D
+			if source == null:
+				continue
+			var material := source.duplicate() as BaseMaterial3D
+			material.albedo_color = source.albedo_color * tint
+			if root is HarvestNode and (root as HarvestNode).family == "palm":
+				material.albedo_texture = PALM_BARK
+			mesh_instance.set_surface_override_material(i, material)
+
+func _prop(path: String, local: Vector3, height: float, yaw := 0.0) -> Node3D:
+	var node: Node3D = (load(path) as PackedScene).instantiate()
+	add_child(node)
+	node.global_position = _height_local(local)
+	node.rotation.y = yaw
+	node.scale = Vector3.ONE * _fit_scale(path, height)
+	return node
+
+func _refresh_obstacles() -> void:
+	var list: Array = []
+	for node in get_tree().get_nodes_in_group("harvest_node"):
+		var harvest_node := node as HarvestNode
+		list.append([harvest_node.global_position, harvest_node.collision_radius])
+	player.obstacles = list
+
+func _process(delta: float) -> void:
+	if player == null:
+		return
+	player.move_input = hud.move_vector()
+	if _client != null and _client.is_authenticated():
+		_move_clock += delta
+		if player.move_input.length() > 0.1 and _move_clock >= MOVE_INTERVAL:
+			_move_clock = 0.0
+			var forward := player.flat_forward()
+			var right := Vector3(-forward.z, 0.0, forward.x)
+			var wish := (right * player.move_input.x - forward * player.move_input.y).normalized()
+			_client.request_move(wish.x, wish.z)
+
+# --- Live session -----------------------------------------------------------
+
+func _start_session() -> void:
+	_client = Protocol.new()
+	add_child(_client)
+	var game_manager := get_node_or_null("/root/GameManager")
+	if game_manager and game_manager.has_method("bind_protocol"):
+		game_manager.call("bind_protocol", _client)
+	_client.authenticated.connect(func(_user_id: String) -> void: hud.toast("Connected"))
+	_client.player_state_received.connect(_on_player_state)
+	_client.world_chunk_received.connect(_on_world_chunk)
+	_client.command_rejected.connect(func(_id: String, code: String) -> void: hud.toast("Server: " + code))
+	harvest.server_gather = func(resource_id: String) -> String: return _client.request_gather(resource_id)
+	hud.show_camp = true
+	# Authored nodes become scenery; only server resources are harvestable.
+	for node in get_tree().get_nodes_in_group("harvest_node"):
+		node.remove_from_group("harvest_node")
+	_client.configure(_endpoint, _token)
+	_client.connect_to_server()
+
+func _on_player_state(state: Dictionary) -> void:
+	harvest.apply_server_inventory(state.get("inventory"))
+	var x = state.get("x")
+	var y = state.get("y")
+	if not (x is int or x is float) or not (y is int or y is float):
+		return
+	var chunk := Vector2i(floori(float(x) / CHUNK_SIZE), floori(float(y) / CHUNK_SIZE))
+	if chunk != _chunk:
+		_chunk = chunk
+		var centre := Vector3((float(chunk.x) + 0.5) * CHUNK_SIZE, 0.0, (float(chunk.y) + 0.5) * CHUNK_SIZE)
+		bay.relocate(centre - COASTAL_CHUNK_ANCHOR)
+		_client.request_world_chunk(chunk.x, chunk.y)
+	player.reconcile(Vector2(float(x), float(y)))
+
+func _on_world_chunk(_request_id: String, chunk: Dictionary) -> void:
+	var seen := {}
+	for resource in chunk.get("resources", []):
+		if not resource is Dictionary or not resource.get("id") is String:
+			continue
+		var id: String = resource["id"]
+		seen[id] = true
+		if _server_nodes.has(id):
+			continue
+		var kind := str(resource.get("type", "wood"))
+		var world := Vector3(float(resource.get("x", 0)), 0.0, float(resource.get("y", 0)))
+		world.y = bay.terrain_height_at(world.x, world.z)
+		var node: HarvestNode
+		if kind == "stone":
+			node = spawn_node("rock", ROCK, world, 1.2, 0.0)
+		elif kind in ["iron", "ore"]:
+			node = spawn_node("ore", ROCK, world, 1.5, 0.0)
+			_tint(node, Color(0.62, 0.42, 0.34))
+		elif kind == "herb":
+			node = spawn_node("bush", FERN, world, 0.9, 0.0)
+		else:
+			node = spawn_node("palm", PALM, world, 6.4, float(id.hash() % 628) / 100.0)
+		node.server_id = id
+		node.respawn_seconds = 0.0
+		_server_nodes[id] = node
+	for id in _server_nodes.keys():
+		if not seen.has(id):
+			_server_nodes[id].queue_free()
+			_server_nodes.erase(id)
+	_refresh_obstacles()
+
+func _open_camp() -> void:
+	if _token.is_empty():
+		return
+	var camp = (load("res://gameplay/vertical_slice.tscn") as PackedScene).instantiate()
+	camp.begin_authenticated_session(_endpoint, _token, _refresh)
+	if _client:
+		_client.queue_free()
+	get_tree().root.add_child(camp)
+	get_tree().current_scene = camp
+	queue_free()
+
+# --- Capture hooks (render tests) ------------------------------------------
+
+## Places the player for a named screenshot.
+func capture_pose(pose: String) -> void:
+	match pose:
+		"fp_beach":
+			_place(Vector3(1.0, 0, 0.6), PI * 1.4, -0.04, true)
+		"fp_under_tree":
+			_place(Vector3(1.7, 0, 5.5), PI * 1.15, 0.32, true)
+		"tp_under_tree":
+			_place(Vector3(1.7, 0, 5.5), PI * 0.8, -0.18, false)
+		"tp_beach":
+			_place(Vector3(1.0, 0, 0.6), PI * 1.4, -0.2, false)
+		"harvest":
+			_place(Vector3(3.3, 0, 3.9), PI, -0.12, true)
+	canopy.settle()
+
+func _place(local: Vector3, yaw: float, pitch: float, first_person: bool) -> void:
+	var world := _height_local(local)
+	player.global_position = world
+	player.yaw = yaw
+	player.pitch = pitch
+	player.set_first_person(first_person)
+	player.set("_tp_blend", 0.0 if first_person else 1.0)

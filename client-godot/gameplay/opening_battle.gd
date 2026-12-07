@@ -286,7 +286,7 @@ func _finish_opening() -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("opening", "completed", true)
 	cfg.save(FLAG_PATH)
-	var packed = load("res://gameplay/vertical_slice.tscn")
+	var packed = load("res://gameplay/survival/survival_island.tscn")
 	if packed == null:
 		return
 	var gameplay = packed.instantiate()
