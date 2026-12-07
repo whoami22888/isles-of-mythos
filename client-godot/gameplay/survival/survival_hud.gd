@@ -47,6 +47,15 @@ var top_buttons: Array = []
 ## GO chip state: shown when the current objective has a target.
 var go_available := false
 var go_active := false
+## Sailing (Chapter 3): only the stick, the goal and subtitles stay; the
+## on-foot buttons hide and the SailHud draws the helm controls.
+var sailing := false:
+	set(value):
+		sailing = value
+		var strip := get_node_or_null("ResourceStrip")
+		if strip:
+			strip.visible = not value
+		queue_redraw()
 var objective_chapter := "CHAPTER 1 · WASHED ASHORE"
 var build_enabled := false
 var build_value := "BUILD"
@@ -256,6 +265,9 @@ func _top_rect(i: int) -> Rect2:
 
 func _draw() -> void:
 	var view := get_viewport_rect().size
+	if sailing:
+		_draw_objective()
+		return
 	for i in top_buttons.size():
 		var r := _top_rect(i)
 		draw_rect(r, Color(0.08, 0.06, 0.04, 0.68))
@@ -277,20 +289,7 @@ func _draw() -> void:
 	_draw_centered(action_label, centre, 26, Color.WHITE if action_enabled else Color(1, 1, 1, 0.45))
 	_draw_round_button(_view_center(), "1ST" if first_person else "3RD", "VIEW")
 	_draw_round_button(_auto_center(), "ON" if auto_work else "OFF", "AUTO")
-	if not objective.is_empty():
-		var box := Rect2(18, 64, 430, 56)
-		draw_rect(box, Color(0.06, 0.05, 0.04, 0.66))
-		draw_rect(Rect2(box.position.x, box.position.y, 5, box.size.y), Color("#ffd166"))
-		draw_string(_font, Vector2(34, 84), objective_chapter, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 0.85, 0.55, 0.9))
-		draw_string_outline(_font, Vector2(34, 108), objective, HORIZONTAL_ALIGNMENT_LEFT, 400, 19, 4, Color(0, 0, 0, 0.6))
-		draw_string(_font, Vector2(34, 108), objective, HORIZONTAL_ALIGNMENT_LEFT, 400, 19, Color.WHITE)
-		draw_rect(Rect2(box.position.x + 5, box.end.y - 3, (box.size.x - 5) * objective_progress, 3), Color("#ffd166"))
-		if go_available:
-			var g := _go_rect()
-			draw_rect(g, Color(0.55, 0.32, 0.1, 0.85) if not go_active else Color(0.85, 0.52, 0.16, 0.95))
-			draw_rect(g, Color(1, 0.85, 0.55, 0.8), false, 2.0)
-			_draw_centered("STOP" if go_active else "GO", g.get_center() + Vector2(0, -6), 19, Color.WHITE)
-			_draw_centered("auto-walk" if not go_active else "walking", g.get_center() + Vector2(0, 15), 10, Color(1, 0.9, 0.75, 0.9))
+	_draw_objective()
 	if show_build:
 		var bc := _build_center()
 		draw_circle(bc, 46, Color(0.55, 0.32, 0.1, 0.82) if build_enabled else Color(0.08, 0.06, 0.04, 0.55))
@@ -302,6 +301,23 @@ func _draw() -> void:
 		draw_rect(rect, Color(0.08, 0.06, 0.04, 0.7))
 		draw_rect(rect, Color(1, 0.85, 0.55, 0.7), false, 2.0)
 		_draw_centered("Camp & Quests", rect.get_center(), 18, Color("#f1e4c8"))
+
+func _draw_objective() -> void:
+	if objective.is_empty():
+		return
+	var box := Rect2(18, 64, 430, 56)
+	draw_rect(box, Color(0.06, 0.05, 0.04, 0.66))
+	draw_rect(Rect2(box.position.x, box.position.y, 5, box.size.y), Color("#ffd166"))
+	draw_string(_font, Vector2(34, 84), objective_chapter, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 0.85, 0.55, 0.9))
+	draw_string_outline(_font, Vector2(34, 108), objective, HORIZONTAL_ALIGNMENT_LEFT, 400, 19, 4, Color(0, 0, 0, 0.6))
+	draw_string(_font, Vector2(34, 108), objective, HORIZONTAL_ALIGNMENT_LEFT, 400, 19, Color.WHITE)
+	draw_rect(Rect2(box.position.x + 5, box.end.y - 3, (box.size.x - 5) * objective_progress, 3), Color("#ffd166"))
+	if go_available:
+		var g := _go_rect()
+		draw_rect(g, Color(0.55, 0.32, 0.1, 0.85) if not go_active else Color(0.85, 0.52, 0.16, 0.95))
+		draw_rect(g, Color(1, 0.85, 0.55, 0.8), false, 2.0)
+		_draw_centered("STOP" if go_active else "GO", g.get_center() + Vector2(0, -6), 19, Color.WHITE)
+		_draw_centered("auto-walk" if not go_active else "walking", g.get_center() + Vector2(0, 15), 10, Color(1, 0.9, 0.75, 0.9))
 
 func _draw_round_button(centre: Vector2, value: String, caption: String) -> void:
 	draw_circle(centre, 42, Color(0.08, 0.06, 0.04, 0.62))
@@ -316,6 +332,8 @@ func _draw_centered(text: String, centre: Vector2, font_size: int, color: Color)
 	draw_string(_font, origin, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, color)
 
 func _press_at(point: Vector2, index: int) -> bool:
+	if sailing:
+		return false
 	if point.distance_to(_action_center()) <= ACTION_RADIUS + 8:
 		_action_index = index
 		action_pressed = true

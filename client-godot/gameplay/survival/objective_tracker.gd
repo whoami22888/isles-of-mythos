@@ -9,7 +9,7 @@ extends Node
 signal completed(step_id: String)
 
 const CHIME := "res://assets/rebuild/audio/impactSoft_medium_001.ogg"
-const CHAPTERS := {1: "CHAPTER 1 · WASHED ASHORE", 2: "CHAPTER 2 · THE STRANGER'S FIRE"}
+const CHAPTERS := {1: "CHAPTER 1 · WASHED ASHORE", 2: "CHAPTER 2 · THE STRANGER'S FIRE", 3: "CHAPTER 3 · RUN THE BLOCKADE", 4: "CHAPTER 4 · THE OPEN SEA"}
 const STEPS := [
 	{"id": "wreck", "chapter": 1, "text": "Search the wreckage"},
 	{"id": "feed", "chapter": 1, "text": "Feed the injured creature"},
@@ -25,7 +25,10 @@ const STEPS := [
 	{"id": "raft_wood", "chapter": 2, "text": "Gather timber for the raft", "item": "wood", "need": 8},
 	{"id": "raft_fibre", "chapter": 2, "text": "Gather fibre for rope", "item": "fibre", "need": 4},
 	{"id": "deliver", "chapter": 2, "text": "Bring the raft supplies to Silas"},
-	{"id": "hook", "chapter": 3, "text": "Chapter 3: the privateers are coming"},
+	{"id": "launch", "chapter": 3, "text": "Set sail with Silas"},
+	{"id": "reef", "chapter": 3, "text": "Sail out past the reef marker"},
+	{"id": "privateer", "chapter": 3, "text": "Sink the UTC privateer"},
+	{"id": "hook", "chapter": 4, "text": "Chapter 4: the open sea (coming soon)"},
 ]
 ## Milestones that make earlier gather goals moot once reached.
 const MILESTONES := ["campfire", "lean_to", "deliver"]
@@ -35,6 +38,8 @@ var companion: TidePuck
 var camp: CampBuilder
 var silas: SilasCamp
 var crystal: CrystalChoice
+## Chapter 3 progress: 0 ashore, 1 sailing, 2 privateer engaged, 3 won.
+var sail_progress: Callable
 var index := 0
 var _audio: AudioStreamPlayer
 
@@ -66,11 +71,20 @@ func _done(step: Dictionary) -> bool:
 			return silas != null and silas.stage >= SilasCamp.Stage.DELIVERED
 		"crystal":
 			return crystal == null or crystal.is_chosen()
+		"launch":
+			return _sail_stage() >= 1
+		"reef":
+			return _sail_stage() >= 2
+		"privateer":
+			return _sail_stage() >= 3
 		"hook":
 			return false
 	if step.has("item"):
 		return hud.count(step["item"]) >= need_for(step)
 	return false
+
+func _sail_stage() -> int:
+	return int(sail_progress.call()) if sail_progress.is_valid() else 0
 
 ## Gather target; raft timber follows Silas's price (changed by the crystal choice).
 func need_for(step: Dictionary) -> int:
@@ -107,7 +121,7 @@ func _process(_delta: float) -> void:
 		text += "  %d/%d" % [mini(hud.count(step["item"]), need_for(step)), need_for(step)]
 	hud.objective = text
 	var chapter: int = step["chapter"]
-	hud.objective_chapter = CHAPTERS.get(chapter, CHAPTERS[2])
+	hud.objective_chapter = CHAPTERS.get(chapter, CHAPTERS[4])
 	var first := 0
 	var count := 0
 	for i in STEPS.size():
@@ -115,4 +129,4 @@ func _process(_delta: float) -> void:
 			if count == 0:
 				first = i
 			count += 1
-	hud.objective_progress = 1.0 if chapter == 3 else float(index - first) / float(maxi(count, 1))
+	hud.objective_progress = 1.0 if chapter == 4 else float(index - first) / float(maxi(count, 1))

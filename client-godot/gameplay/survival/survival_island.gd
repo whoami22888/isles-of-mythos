@@ -55,6 +55,9 @@ var crystal: CrystalChoice
 var retention: IslesRetention
 var _quests_panel: QuestsPanel
 var _login_prompted := false
+## Chapter 3 sailing: 0 ashore, 1 sailing, 2 privateer engaged, 3 won.
+var sail: SailBattle
+var chapter3 := 0
 # GO auto-path
 var _going := false
 var _go_check_pos := Vector3.ZERO
@@ -173,6 +176,8 @@ func _ready() -> void:
 	objectives.silas = silas_camp
 	add_child(objectives)
 	_build_crystal_choice()
+	objectives.sail_progress = func() -> int: return chapter3
+	silas_camp.sail_requested.connect(start_sailing)
 	objectives.completed.connect(func(id: String) -> void:
 		store.add_pass_xp("chapter:" + id, int(store.catalog.get("pass", {}).get("xp", {}).get("chapterStep", 30)))
 		if id == "lean_to":
@@ -276,6 +281,59 @@ func _apply_crystal_choice(value: String) -> void:
 	companion.work_speed = 1.25 if value == "keep" else 1.0
 	if str(retention.choices.get("wreck_crystal", "")) != value:
 		retention.record_choice("wreck_crystal", value)
+
+# --- Chapter 3: Run the Blockade --------------------------------------------
+
+func start_sailing() -> void:
+	if is_instance_valid(sail):
+		return
+	_stop_go()
+	sail = SailBattle.new()
+	sail.name = "SailBattle"
+	sail.island = self
+	sail.bay = bay
+	sail.hud = hud
+	sail.sail_tint = store.tint_for("sail")
+	add_child(sail)
+	sail.camera.make_current()
+	player.visible = false
+	player.set_physics_process(false)
+	harvest.held = false
+	# The island pauses while at sea (no on-foot lines or prompts).
+	for actor in [companion, silas_camp, harvest]:
+		actor.process_mode = Node.PROCESS_MODE_DISABLED
+	hud.prompt = ""
+	hud.sailing = true
+	chapter3 = maxi(chapter3, 1)
+	hud.subtitle("SILAS: My cutter's moored past the reef.\nSILAS: Take the helm, captain. Out past the marker.", 5.0)
+	sail.stage_changed.connect(func(stage: int) -> void:
+		if stage == SailBattle.Stage.FIGHT:
+			chapter3 = maxi(chapter3, 2))
+	sail.finished.connect(_on_sail_finished)
+
+func _on_sail_finished(won: bool) -> void:
+	if not won or chapter3 >= 3:
+		return
+	chapter3 = 3
+	# Free story rewards; live rewards come from the server chapter route.
+	store.add_pass_xp("chapter:privateer", 120)
+	store.grant_local_reward({"gold": 300, "pearls": 30}, "chapter3")
+	hud.toast("Privateer sunk!  +300 gold  ·  +30 pearls  ·  +120 pass XP")
+	get_tree().create_timer(7.0).timeout.connect(end_sailing)
+
+func end_sailing() -> void:
+	if not is_instance_valid(sail):
+		return
+	sail.end()
+	sail = null
+	player.visible = true
+	player.set_physics_process(true)
+	for actor in [companion, silas_camp, harvest]:
+		actor.process_mode = Node.PROCESS_MODE_INHERIT
+	if player.camera:
+		player.camera.make_current()
+	hud.sailing = false
+	_place_facing(SILAS_LOCAL + Vector3(3.0, 0, -2.0), silas_camp.silas.global_position, -0.1, false)
 
 # --- GO auto-path ------------------------------------------------------------
 
@@ -678,7 +736,7 @@ func _open_camp() -> void:
 ## Places the player for a named screenshot.
 func capture_pose(pose: String) -> void:
 	retention.save_path = "user://capture_retention.cfg"
-	if pose in ["camp_dusk", "camp_close", "smoke_view", "silas_meet", "silas_fp", "privateer", "raft_build", "companion_work"]:
+	if pose in ["sail_reef", "sail_fight", "sail_broadside", "sail_sink", "camp_dusk", "camp_close", "smoke_view", "silas_meet", "silas_fp", "privateer", "raft_build", "companion_work"]:
 		crystal.choose("shatter", false)
 	match pose:
 		"fp_beach":
@@ -793,6 +851,24 @@ func capture_pose(pose: String) -> void:
 			else:
 				_place_facing(WRECK_LOCAL + Vector3(4.6, 0, -2.6), crystal.global_position, -0.3, false)
 			hud.subtitle("A UTC chest, split open on the rocks.\nSomething inside is humming.", 6.0)
+		"sail_reef", "sail_fight", "sail_broadside", "sail_sink":
+			for plank in companion._planks:
+				plank.visible = false
+			companion.state = TidePuck.State.FOLLOW
+			_wreck_hint_done = true
+			silas_camp.reveal()
+			silas_camp._set_stage(SilasCamp.Stage.DELIVERED)
+			silas_camp._finish_raft()
+			start_sailing()
+			if pose != "sail_reef":
+				sail.debug_engage(30.0)
+				if pose == "sail_broadside":
+					sail.fire("starboard")
+				elif pose == "sail_sink":
+					sail.enemy_hull = 0.0
+					sail._sink_enemy()
+			if pose != "sail_reef":
+				hud.subtitle("", 0.0)
 		"choice":
 			_bond_for_capture()
 			_place_facing(WRECK_LOCAL + Vector3(2.6, 0, -0.2), crystal.global_position, -0.35, false)
