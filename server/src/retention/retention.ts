@@ -40,7 +40,7 @@ export class Retention {
     const claimedToday = rows[0]?.last_claim_day === utcDay(now);
     // Next day to claim (1..7); while today's claim is done, it shows the day just claimed.
     const day = claimedToday ? ((daysClaimed - 1) % 7) + 1 : (daysClaimed % 7) + 1;
-    return { day, claimedToday, cycle: Math.floor(Math.max(0, daysClaimed - (claimedToday ? 1 : 0)) / 7) + 1, rewards: LOGIN_REWARDS };
+    return { day, claimedToday, daysClaimed, cycle: Math.floor(Math.max(0, daysClaimed - (claimedToday ? 1 : 0)) / 7) + 1, rewards: LOGIN_REWARDS };
   }
 
   async claimLogin(userId: string, now = new Date()): Promise<{ day: number; reward: PassReward; passXp: number }> {

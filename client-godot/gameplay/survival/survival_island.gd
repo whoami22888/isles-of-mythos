@@ -250,6 +250,9 @@ func _prompt_login() -> void:
 	open_quests("calendar")
 
 func _on_retention_changed() -> void:
+	# Returning players (by the server's calendar history when live) get the chest once.
+	if retention.days_claimed > 0:
+		_prompt_login()
 	for b in hud.top_buttons:
 		if b["id"] == "quests":
 			b["badge"] = retention.can_claim_login() or retention.claimable_quests() > 0
@@ -634,6 +637,7 @@ func _start_session() -> void:
 	var base := IslesStore.http_base(_endpoint)
 	if not base.is_empty() and _client.has_method("_is_safe_authenticated_url") and _client.call("_is_safe_authenticated_url", _endpoint):
 		store.configure_live(base, _token)
+		retention.token_refresher = _refresh_access
 		retention.configure_live(base, _token)
 		store.token_refresher = _refresh_access
 

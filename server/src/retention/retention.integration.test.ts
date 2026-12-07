@@ -22,12 +22,24 @@ async function setup() {
   };
   const retention = new Retention(db, new Storefront(db));
   const close = async () => { await app.close(); await db.end(); };
-  return { db, app, userId, call, retention, close };
+  return { db, app, userId, headers, call, retention, close };
 }
 
 const day = (d: number) => new Date(Date.UTC(2026, 11, d, 9));
 
 describe("7-day login calendar", () => {
+  it("accepts the client's body-less POST shape ({} sent as JSON) and reports daysClaimed", async () => {
+    const t = await setup();
+    try {
+      const json = { ...t.headers, "content-type": "application/json" };
+      const empty = await t.app.inject({ method: "POST", url: "/login-calendar/claim", headers: json, payload: "" });
+      expect(empty.statusCode).toBe(400);
+      const ok = await t.app.inject({ method: "POST", url: "/login-calendar/claim", headers: json, payload: "{}" });
+      expect(ok.statusCode).toBe(200);
+      expect((await t.call("GET", "/login-calendar")).body).toMatchObject({ claimedToday: true, daysClaimed: 1 });
+    } finally { await t.close(); }
+  });
+
   it("claims once per UTC day, never resets on a missed day, and cycles after day 7", async () => {
     const t = await setup();
     try {
