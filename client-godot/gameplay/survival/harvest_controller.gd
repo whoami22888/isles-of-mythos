@@ -39,6 +39,11 @@ var _viewmodel_rest := Transform3D()
 var _swing_whoosh: AudioStreamPlayer
 var _drop_scenes: Dictionary = {}
 var _pending_server := false
+## True while the player is actively working a node (held or auto in range).
+var engaged := false
+## Optional story/companion interaction that takes over the action button.
+var companion: TidePuck
+var _held_before := false
 
 func _ready() -> void:
 	_swing_whoosh = AudioStreamPlayer.new()
@@ -86,6 +91,20 @@ func can_work(node: HarvestNode) -> bool:
 func _process(delta: float) -> void:
 	if player == null or hud == null:
 		return
+	if companion != null and companion.can_interact() and not _swinging:
+		target = null
+		engaged = false
+		hud.action_label = companion.interaction_label()
+		hud.action_enabled = true
+		hud.action_progress = 0.0
+		hud.prompt = "Tide-Puck"
+		_sync_viewmodel("hands")
+		player.set_working(false)
+		if held and not _held_before:
+			companion.interact()
+		_held_before = held
+		return
+	_held_before = held
 	if not _swinging:
 		target = _pick_target()
 	var tool_id := current_tool()
@@ -99,6 +118,7 @@ func _process(delta: float) -> void:
 		flat.y = 0.0
 		in_auto_range = flat.length() - target.collision_radius <= AUTO_REACH and player.move_input.length() < 0.1
 	var wants := workable and (held or (auto_work and in_auto_range))
+	engaged = wants or _swinging
 	if _swinging:
 		_advance_swing(delta, tool_id)
 	elif wants:
@@ -162,6 +182,11 @@ func _impact(tool_id: String) -> void:
 		IslesArtDirection.hit_stop(get_tree())
 		_on_depleted(node, float(tool["yield"]))
 
+## A helper (Tide-Puck) landed the final blow on the player's node.
+func finish_node(node: HarvestNode) -> void:
+	IslesArtDirection.hit_stop(get_tree())
+	_on_depleted(node, float(Tools.tool(Tools.best_tool(owned_tools, node.family))["yield"]))
+
 func _on_depleted(node: HarvestNode, tool_yield: float) -> void:
 	var amount := node.yield_amount(tool_yield)
 	if server_gather.is_valid() and not node.server_id.is_empty():
@@ -211,6 +236,26 @@ func _fly_step(drop: Node3D, start: Vector3, item: String, t: float) -> void:
 	var goal := player.camera.project_position(screen, 0.9)
 	drop.global_position = start.lerp(goal, t)
 	drop.scale = Vector3.ONE * lerpf(0.55, 0.1, t)
+
+## Tide-Puck brought wood back (offline sandbox only; live sessions never
+## call this because companion autonomous work is disabled there).
+func credit_companion_haul(from_position: Vector3, item: String, amount: int) -> void:
+	if server_gather.is_valid():
+		return
+	var world := get_parent()
+	for i in amount:
+		var drop: Node3D = _drop_scene(item).instantiate()
+		drop.scale = Vector3.ONE * 0.45
+		world.add_child(drop)
+		IslesArtDirection.apply(drop, -IslesArtDirection.sun_rays())
+		var start := from_position + Vector3(0, 0.6, 0)
+		drop.global_position = start
+		var tween := drop.create_tween()
+		tween.tween_interval(0.08 * i)
+		tween.tween_method(func(t: float) -> void: _fly_step(drop, start, item, t), 0.0, 1.0, 0.5).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		tween.tween_callback(func() -> void:
+			hud.set_count(item, hud.count(item) + 1, true)
+			drop.queue_free())
 
 ## Server inventory is the truth when a session is live.
 func apply_server_inventory(inventory: Variant) -> void:

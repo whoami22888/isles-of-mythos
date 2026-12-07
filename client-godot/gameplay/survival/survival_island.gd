@@ -29,6 +29,11 @@ var player: SurvivalPlayer
 var hud: SurvivalHud
 var harvest: HarvestController
 var canopy: CanopyFader
+var companion: TidePuck
+var _wreck_hint_done := false
+const WRECK_LOCAL := Vector3(-2.6, 0.0, 1.2)
+## Sun-bleached deck boards (the Kenney atlas wood is toy-orange).
+const DRIFTWOOD := Color(0.5, 0.47, 0.45)
 var _wood_sounds: Array[AudioStream] = []
 var _stone_sounds: Array[AudioStream] = []
 var _scale_cache: Dictionary = {}
@@ -85,9 +90,11 @@ func _ready() -> void:
 	player.view_mode_changed.connect(func(fp: bool) -> void: hud.first_person = fp)
 	hud.camp_requested.connect(_open_camp)
 	_populate_offline_world()
+	_build_wreck_and_companion()
 	_refresh_obstacles()
 	if not _token.is_empty():
 		_start_session()
+	hud.subtitle("The Mythos Wake is gone... the Leviathan took her.\nWood first. Then shelter.", 5.0)
 
 func _tune_bay() -> void:
 	for camera_name in ["gameplay_camera", "cinematic_camera"]:
@@ -107,7 +114,11 @@ func _tune_bay() -> void:
 		IslesArtDirection.configure_sun(sun)
 	var ship = bay.get("ship_focal")
 	if ship is Node3D:
-		(ship as Node3D).position = Vector3(-17.0, (ship as Node3D).position.y, -9.0)
+		# The Mythos Wake, broken on the reef after the Leviathan: heeled
+		# over and settled low, not a ship riding at anchor.
+		(ship as Node3D).position = Vector3(-17.0, (ship as Node3D).position.y - 1.4, -9.0)
+		(ship as Node3D).rotation = Vector3(0.12, (ship as Node3D).rotation.y + 0.4, 0.42)
+		bay.set("_ship_base_position", (ship as Node3D).position)
 		var water := bay.get_node_or_null("ShallowToDeepWater") as MeshInstance3D
 		if water and water.material_override is ShaderMaterial:
 			(water.material_override as ShaderMaterial).set_shader_parameter("wake_strength", 0.0)
@@ -225,6 +236,40 @@ func _populate_offline_world() -> void:
 		spawn_node("bush", FERN, _height_local(local), 0.9, rng.randf_range(0, TAU))
 	# Camp props: the landing spot reads as a place to build, not an empty plane.
 
+## GDD "First Bond": the injured sea-pup Tide-Puck is pinned under planks
+## from the wreck, a few steps down the beach from where the castaway wakes.
+func _build_wreck_and_companion() -> void:
+	companion = TidePuck.new()
+	companion.name = "TidePuck"
+	add_child(companion)
+	companion.global_position = _height_local(WRECK_LOCAL)
+	companion.rotation.y = PI * 0.25
+	companion.player = player
+	companion.hud = hud
+	companion.harvest = harvest
+	companion.height_at = player.height_at
+	harvest.companion = companion
+	var planks: Array[Node3D] = []
+	var plank_path := KENNEY + "resource-planks.glb"
+	# Two broken deck boards leaning across the pup's back, one pinning its tail.
+	var layout := [
+		[Vector3(-0.42, 0.3, -0.25), 0.4, 0.55],
+		[Vector3(0.1, 0.36, -0.45), -0.35, -0.35],
+		[Vector3(-0.1, 0.08, -0.85), 1.3, 0.1],
+	]
+	for entry in layout:
+		var plank := _prop(plank_path, WRECK_LOCAL, 0.16, entry[1])
+		plank.global_position += entry[0]
+		plank.rotation.z = entry[2]
+		_tint(plank, DRIFTWOOD)
+		IslesArtDirection.apply(plank, _key_light())
+		planks.append(plank)
+	companion.pin_under(planks)
+	var barrel := _prop(PIRATE + "Prop_Barrel.glb", WRECK_LOCAL + Vector3(-1.4, 0, -0.9), 0.9, 0.4)
+	barrel.rotation.z = PI * 0.5
+	barrel.global_position.y += 0.3
+	IslesArtDirection.apply(barrel, _key_light())
+
 func _key_light() -> Vector3:
 	return -IslesArtDirection.sun_rays()
 
@@ -260,6 +305,12 @@ func _process(delta: float) -> void:
 	if player == null:
 		return
 	player.move_input = hud.move_vector()
+	if not _wreck_hint_done and companion and companion.state == TidePuck.State.TRAPPED:
+		var near := companion.global_position - player.global_position
+		near.y = 0.0
+		if near.length() < 7.0:
+			_wreck_hint_done = true
+			hud.subtitle("A whimper... something's alive under the wreck!", 4.0)
 	if _client != null and _client.is_authenticated():
 		_move_clock += delta
 		if player.move_input.length() > 0.1 and _move_clock >= MOVE_INTERVAL:
@@ -282,6 +333,8 @@ func _start_session() -> void:
 	_client.world_chunk_received.connect(_on_world_chunk)
 	_client.command_rejected.connect(func(_id: String, code: String) -> void: hud.toast("Server: " + code))
 	harvest.server_gather = func(resource_id: String) -> String: return _client.request_gather(resource_id)
+	if companion:
+		companion.autonomous_work = false
 	hud.show_camp = true
 	# Authored nodes become scenery; only server resources are harvestable.
 	for node in get_tree().get_nodes_in_group("harvest_node"):
@@ -357,7 +410,48 @@ func capture_pose(pose: String) -> void:
 			_place(Vector3(1.0, 0, 0.6), PI * 1.4, -0.2, false)
 		"harvest":
 			_place(Vector3(3.3, 0, 3.9), PI, -0.12, true)
+		"wreck_fp":
+			_place_facing(WRECK_LOCAL + Vector3(1.3, 0, 1.5), companion.global_position, -0.42, true)
+		"wreck_tp":
+			_place_facing(WRECK_LOCAL + Vector3(2.4, 0, 2.6), companion.global_position, -0.2, false)
+		"bonded_fp":
+			companion.state = TidePuck.State.FOLLOW
+			_wreck_hint_done = true
+			for plank in companion._planks:
+				plank.visible = false
+			_place_facing(WRECK_LOCAL + Vector3(1.1, 0, 1.3), companion.global_position, -0.38, true)
+			companion.rotation.y = atan2(player.global_position.x - companion.global_position.x, player.global_position.z - companion.global_position.z)
+			companion.set_process(false)
+			companion._play("Yes")
+			hud.subtitle("It chirps and won't leave your side.\nTide-Puck joins you!", 6.0)
+		"companion_work":
+			var palm := _nearest_node(_height_local(Vector3(3.4, 0, 5.4)))
+			if palm:
+				var toward := _height_local(Vector3(1.4, 0, 4.6)) - palm.global_position
+				toward.y = 0.0
+				companion.global_position = palm.global_position + toward.normalized() * (palm.collision_radius + 0.45)
+				companion.work_target = palm
+				companion.debug_set_state(TidePuck.State.WORK)
+				_place_facing(Vector3(6.2, 0, 2.4), palm.global_position + Vector3(-0.6, 0, 0.0), -0.14, false)
+				harvest.auto_work = false
+				_wreck_hint_done = true
+				hud.subtitle("Tide-Puck chews through a palm and hauls the wood back.", 6.0)
 	canopy.settle()
+
+func _place_facing(local: Vector3, target: Vector3, pitch: float, first_person: bool) -> void:
+	var from := _height_local(local)
+	var d := target - from
+	_place(local, atan2(-d.x, -d.z), pitch, first_person)
+
+func _nearest_node(point: Vector3) -> HarvestNode:
+	var best: HarvestNode = null
+	var best_d := INF
+	for node in harvest.nodes():
+		var d := node.global_position.distance_to(point)
+		if d < best_d:
+			best_d = d
+			best = node
+	return best
 
 func _place(local: Vector3, yaw: float, pitch: float, first_person: bool) -> void:
 	var world := _height_local(local)
