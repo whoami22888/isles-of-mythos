@@ -143,3 +143,29 @@ Downloaded 7 Dec 2026 from the Poly Haven API (`https://dl.polyhaven.org/file/ph
 | `rocky_terrain_02_diff_1k.jpg` | `d570c10b1d5302f4fde9e0e94f4cbab0d5e112fc3fe2b3b91c38a98bd3ddaf4b` |
 | `rocky_terrain_02_nor_gl_1k.jpg` | `f4f9d9671c660f4e509e96d5da3091887dfd557e1353e313fa2d1dc789499ffd` |
 Used by `shaders/isles/isles_terrain.gdshader` for luminance detail and normals only (palette tint comes from the art direction). Noise for water, foam and clouds is generated at runtime (FastNoiseLite); there are no extra files.
+
+## Kenney Pirate Kit 2.1 (CC0-1.0): `kenney_pirate/`
+
+- Author: Kenney (www.kenney.nl). Page: https://kenney.nl/assets/pirate-kit (CC0 confirmed on the page, 7 Dec 2026; also Fo's IOM-HQ-003 entry 16).
+- Bytes: OpenGameArt mirror https://opengameart.org/sites/default/files/kenney_pirate-kit_2.1.zip, archive SHA-256 `667ed2caf92954ddb98f7b7cede831fe99ab75063c26b25e23d32715bee9c943` (3,154,665 bytes). The archive's License.txt says "Pirate Kit (2.1) … License: (Creative Commons Zero, CC0)"; it is copied to `kenney_pirate/License.txt`.
+- Use: Chapter 3 (player sloop, UTC privateer, cannon fire), the crystal chest (first choice) and the wreck.
+
+| File | SHA-256 | Source path in archive |
+|---|---|---|
+| `kenney_pirate/ship-large.glb` | `270fff44a9c97f0f5038b0776f9a9b661961ff2098109a9ce614b645cc5e0d20` | `Models/GLB format/ship-large.glb` |
+| `kenney_pirate/ship-medium.glb` | `279ea019268f855240c3cebf7616644c8141c20bee617da72eae4733b8e310af` | `Models/GLB format/ship-medium.glb` |
+| `kenney_pirate/ship-pirate-large.glb` | `7c3959e0f039a13e5294904282ddc678dfc442fb8b055555cc45eae7a0d2adf8` | `Models/GLB format/ship-pirate-large.glb` |
+| `kenney_pirate/ship-wreck.glb` | `0b2cac74f23ffdc3bf5020880126338287a0a0317d6a98ce4250123d8821ad2b` | `Models/GLB format/ship-wreck.glb` |
+| `kenney_pirate/chest.glb` | `26d26c4c032a12320fe05b5005a72eba96db7167db0d35873639a4b7dcc06bcb` | `Models/GLB format/chest.glb` |
+| `kenney_pirate/cannon.glb` | `b2ea71475fa52de312a0fe3fb9085e1a3f83f9e6bb167668fb62f71383cbc41a` | `Models/GLB format/cannon.glb` |
+| `kenney_pirate/cannon-ball.glb` | `8d60d9f56df1bf118d3c589bc14a1b37d21b7834ecb9541b7840a4e8200797e6` | `Models/GLB format/cannon-ball.glb` |
+| `kenney_pirate/boat-row-small.glb` | `846d9b17a73f80e03f7201d3bf0ad1b1bbb49e114b99697740d3426e4f42482d` | `Models/GLB format/boat-row-small.glb` |
+| `kenney_pirate/flag-high.glb` | `a82a944b7bf57a1329e4595fde4d076f3ac8bb650b6d212d47791ec90cb4f47a` | `Models/GLB format/flag-high.glb` |
+| `kenney_pirate/mast-ropes.glb` | `ad2bd14acacd3f4901177d8b13bcc6158f558e8c1959b6e19576e17ea8b10570` | `Models/GLB format/mast-ropes.glb` |
+| `kenney_pirate/Textures/colormap.png` | `451e1d7a53b8e76f4b2ee58742e241509fee5f82cf2cee6e3f7aca86ba718abe` | `Models/GLB format/Textures/colormap.png` |
+
+## Kenney Platformer Kit (CC0-1.0): `kenney_platformer/`
+
+- Author: Kenney. Page: https://kenney.nl/assets/platformer-kit (CC0 on the page, 7 Dec 2026).
+- Bytes: OpenGameArt mirror https://opengameart.org/sites/default/files/kenney_platformerKit_0.zip, archive SHA-256 `f25eca0c70ce0b5ea4075547ad84e386cb3999c30eb9f4c95133bea5d7e1bd39`. Licence: `kenney_platformer/License.txt`.
+- `kenney_platformer/jewel.glb`, SHA-256 `15c0ec620366197123dc513e96858533878490cfc8874fdf9e0f5664d301ce21` (`Models/GLTF format/jewel.glb`). Tinted dark violet in game as the UTC dark-binding crystal.

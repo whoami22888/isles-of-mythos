@@ -150,6 +150,18 @@
    "exclusive": "pass_free"
   },
   {
+   "id": "sail.tidewatch",
+   "slot": "sail",
+   "name": "Tidewatch Sails",
+   "pearls": 0,
+   "tint": [
+    0.22,
+    0.56,
+    0.62
+   ],
+   "exclusive": "login_calendar"
+  },
+  {
    "id": "skin.tidepuck.reef",
    "slot": "companion_skin",
    "name": "Reef Tide-Puck",

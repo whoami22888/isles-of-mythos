@@ -143,7 +143,7 @@ async function verifyPlayer(request: FastifyRequest): Promise<string | null> {
 
 // `onEconomyChanged` lets the WebSocket layer push the refreshed player_state to an in-world
 // player, so the HUD shows the reward at once instead of on the next move.
-export function registerDailyObjectiveRoutes(app: FastifyInstance, db: Pool, players: PlayerStore, onEconomyChanged?: (userId: string) => void): void {
+export function registerDailyObjectiveRoutes(app: FastifyInstance, db: Pool, players: PlayerStore, onEconomyChanged?: (userId: string) => void, onClaimed?: (userId: string, objectiveId: string, day: string) => Promise<void> | undefined): void {
   const store = new DailyObjectiveStore(db);
 
   app.get("/daily-objectives", {
@@ -175,6 +175,8 @@ export function registerDailyObjectiveRoutes(app: FastifyInstance, db: Pool, pla
       return await players.runExclusive(userId, async () => {
         await players.ensureProfile(userId);
         const result = await store.claim(userId, request.body.objectiveId);
+        // Side rewards (Isles Pass XP) are idempotent per objective and day; a failure never blocks the claim.
+        if (onClaimed) await Promise.resolve(onClaimed(userId, result.objectiveId, result.day)).catch(() => undefined);
         // Keep an in-world player's cached gold in step with the committed reward.
         if (players.get(userId)) {
           await players.reloadEconomy(userId);
