@@ -1,0 +1,112 @@
+class_name SurvivalLive
+extends Node
+## Live-session bridge for the island loop (server/src/survival): the camp is
+## built from the server inventory, the raft is paid for on the server, the
+## companion's hauls are server-timed, and chapter milestones are recorded
+## there (with their one-time rewards). Requests run one at a time, in order.
+
+signal progress_loaded(progress: Dictionary)
+signal built(structure_id: String, local: Vector3, yaw: float)
+signal delivered
+signal hauled(quantity: int)
+signal failed(code: String)
+
+## Steps the client reports; camp and raft steps come from their own routes.
+const CLIENT_STEPS := ["wreck", "feed", "crystal", "smoke", "talk", "launch", "reef", "privateer"]
+
+var request_sender: Callable
+var steps: Dictionary = {}
+var haul_seconds := 20.0
+var _queue: Array = []
+var _busy := false
+var _base_url := ""
+var _token := ""
+var _haul_timer: Timer
+var bonded := false
+
+func configure(base_url: String, token: String) -> void:
+	_base_url = base_url
+	_token = token
+	if not request_sender.is_valid():
+		request_sender = _send_http
+	_haul_timer = Timer.new()
+	_haul_timer.wait_time = haul_seconds + 0.5
+	_haul_timer.timeout.connect(haul)
+	add_child(_haul_timer)
+	refresh()
+
+func refresh() -> void:
+	_enqueue(HTTPClient.METHOD_GET, "/survival/progress", null, func(code: int, body: Variant) -> void:
+		if code != 200 or not body is Dictionary:
+			return
+		for s in body.get("steps", []):
+			steps[str(s)] = true
+		bonded = bool(body.get("companion", {}).get("bonded", false))
+		if bonded:
+			_haul_timer.start()
+		progress_loaded.emit(body))
+
+func complete_step(step_id: String, crystal_choice := "") -> void:
+	if not step_id in CLIENT_STEPS or steps.has(step_id):
+		return
+	steps[step_id] = true
+	# The server needs the choice before the crystal milestone.
+	if step_id == "crystal" and not crystal_choice.is_empty():
+		_enqueue(HTTPClient.METHOD_POST, "/story/choice", {"choiceId": "wreck_crystal", "value": crystal_choice}, func(_c: int, _b: Variant) -> void: pass)
+	_enqueue(HTTPClient.METHOD_POST, "/survival/chapter/step", {"stepId": step_id}, func(code: int, body: Variant) -> void:
+		if code != 200:
+			steps.erase(step_id)
+			failed.emit(str(body.get("error", code)) if body is Dictionary else str(code))
+			return
+		if step_id == "feed":
+			bonded = true
+			_haul_timer.start())
+
+func build(structure_id: String, local: Vector3, yaw: float) -> void:
+	_enqueue(HTTPClient.METHOD_POST, "/survival/camp/build", {"structureId": structure_id, "x": snappedf(local.x, 0.01), "z": snappedf(local.z, 0.01), "yaw": snappedf(wrapf(yaw, -PI, PI), 0.001)}, func(code: int, body: Variant) -> void:
+		if code == 200:
+			built.emit(structure_id, local, yaw)
+		else:
+			failed.emit(str(body.get("error", code)) if body is Dictionary else str(code)))
+
+func deliver_raft() -> void:
+	_enqueue(HTTPClient.METHOD_POST, "/survival/raft/deliver", {}, func(code: int, body: Variant) -> void:
+		if code == 200:
+			steps["deliver"] = true
+			delivered.emit()
+		else:
+			failed.emit(str(body.get("error", code)) if body is Dictionary else str(code)))
+
+func haul() -> void:
+	if not bonded:
+		return
+	_enqueue(HTTPClient.METHOD_POST, "/survival/companion/haul", {}, func(code: int, body: Variant) -> void:
+		if code == 200 and body is Dictionary:
+			hauled.emit(int(body.get("quantity", 0))))
+
+func _enqueue(method: int, path: String, body: Variant, done: Callable) -> void:
+	_queue.append([method, path, body, done])
+	_pump()
+
+func _pump() -> void:
+	if _busy or _queue.is_empty():
+		return
+	_busy = true
+	var job: Array = _queue.pop_front()
+	request_sender.call(job[0], job[1], job[2], func(code: int, body: Variant) -> void:
+		(job[3] as Callable).call(code, body)
+		_busy = false
+		_pump())
+
+func _send_http(method: int, path: String, body: Variant, done: Callable) -> void:
+	var http := HTTPRequest.new()
+	add_child(http)
+	http.request_completed.connect(func(_r: int, code: int, _h: PackedStringArray, raw: PackedByteArray) -> void:
+		var parsed = JSON.parse_string(raw.get_string_from_utf8()) if raw.size() > 0 else {}
+		http.queue_free()
+		done.call(code, parsed if parsed != null else {}))
+	var headers := PackedStringArray(["Authorization: Bearer " + _token, "Content-Type: application/json"])
+	var err := http.request(_base_url.trim_suffix("/") + path, headers, method, "" if body == null else JSON.stringify(body))
+	if err != OK:
+		http.queue_free()
+		done.call(0, {})
