@@ -66,13 +66,14 @@ export function registerStorefrontRoutes(app: FastifyInstance, db: Pool, players
     const userId = await verifyPlayer(request);
     if (!userId) return reply.code(401).send({ error: "UNAUTHORIZED" });
     if (!billing) return reply.code(503).send({ error: "STORE_NOT_CONFIGURED" });
-    if (!playProduct(request.body.productId)) return reply.code(404).send({ error: "PRODUCT_NOT_FOUND" });
+    const product = playProduct(request.body.productId);
+    if (!product) return reply.code(404).send({ error: "PRODUCT_NOT_FOUND" });
     try {
       await players.ensureProfile(userId);
       const result = await players.runExclusive(userId, () => billing.fulfillPurchase({ ...request.body, userId }));
       await refresh(userId);
       // The client must then consume (consumables) or acknowledge (one-time) the purchase with Play.
-      return { productId: request.body.productId, pearls: result.pearls, consume: playProduct(request.body.productId)!.kind === "consumable", store: await store.view(userId) };
+      return { productId: request.body.productId, pearls: result.pearls, consume: product.kind === "consumable", store: await store.view(userId) };
     } catch (error) { return sendStoreError(reply, error); }
   });
 

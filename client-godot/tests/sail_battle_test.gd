@@ -81,6 +81,16 @@ func _initialize() -> void:
 		failures.append("a lost fight resets both hulls")
 	if scene.store.gold != gold_before:
 		failures.append("losing costs nothing")
+	# A lethal ball processed first must not break the rest of the loop.
+	sail.hull = SailBattle.DAMAGE_TO_PLAYER
+	for k in 3:
+		var ball := Node3D.new()
+		sail.add_child(ball)
+		ball.global_position = sail.player_ship.global_position + Vector3(0, 1.5, 0)
+		sail._balls.append({"node": ball, "vel": Vector3.ZERO, "player": false})
+	sail._update_balls(0.001)
+	if not sail._balls.is_empty() or sail.hull != SailBattle.HULL:
+		failures.append("lethal hit mid-volley resets cleanly (balls %d, hull %.0f)" % [sail._balls.size(), sail.hull])
 	# Win.
 	sail.set_process(true)
 	sail.enemy_hull = SailBattle.DAMAGE_TO_ENEMY
@@ -94,6 +104,17 @@ func _initialize() -> void:
 	await process_frame
 	if hud.sailing or not scene.player.visible or scene.sail != null:
 		failures.append("back ashore after the battle")
+	# Replay after the chapter: no second payout, still sails home by itself.
+	scene.start_sailing()
+	await process_frame
+	var gold_after: int = scene.store.gold
+	scene._on_sail_finished(true)
+	scene._on_sail_finished(true)
+	await create_timer(7.4).timeout
+	if scene.sail != null or hud.sailing:
+		failures.append("a replayed win still returns ashore")
+	if scene.store.gold != gold_after:
+		failures.append("the victory pays only once")
 	_finish(failures)
 
 func _finish(failures: Array[String]) -> void:

@@ -5,6 +5,8 @@ extends Node
 ## (/login-calendar, /daily-objectives, /story/choice); offline play keeps a
 ## local save so the loop also works without an account.
 
+## The server's stored story choices (live sessions), after refresh().
+signal choices_loaded(server_choices: Dictionary)
 signal changed
 signal notice(text: String)
 
@@ -152,8 +154,10 @@ func refresh() -> void:
 			changed.emit())
 	request_sender.call(HTTPClient.METHOD_GET, "/story/choices", null, func(code: int, body: Variant) -> void:
 		if code == 200 and body is Dictionary:
-			for k in body.get("choices", {}):
-				choices[k] = body["choices"][k]
+			var server: Dictionary = body.get("choices", {}) if body.get("choices", {}) is Dictionary else {}
+			for k in server:
+				choices[k] = server[k]
+			choices_loaded.emit(server)
 			changed.emit())
 
 func send_json(method: int, path: String, body: Variant) -> void:

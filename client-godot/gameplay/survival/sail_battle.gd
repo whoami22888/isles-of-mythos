@@ -53,6 +53,7 @@ var island: Node3D
 var bay: Node3D
 var hud: SurvivalHud
 var sail_tint := Color.WHITE
+var _resets := 0
 var stage := Stage.REEF
 var hull := HULL
 var enemy_hull := HULL
@@ -120,6 +121,7 @@ func _ready() -> void:
 
 ## Start (or restart after a loss) from the cove.
 func reset() -> void:
+	_resets += 1
 	hull = HULL
 	enemy_hull = HULL
 	speed = 2.0
@@ -284,7 +286,11 @@ func _broadside(from: Node3D, to: Node3D, side: String, by_player: bool) -> void
 		_shake = maxf(_shake, 0.55)
 
 func _update_balls(delta: float) -> void:
+	var epoch := _resets
 	for i in range(_balls.size() - 1, -1, -1):
+		# A lethal hit resets the battle (and clears _balls) mid-loop.
+		if epoch != _resets or i >= _balls.size():
+			return
 		var b: Dictionary = _balls[i]
 		var node: Node3D = b["node"]
 		b["vel"] += Vector3(0, -GRAVITY, 0) * delta

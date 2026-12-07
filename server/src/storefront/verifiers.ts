@@ -11,8 +11,10 @@ export type StoreMode = "fake" | "play" | "off";
  * otherwise        -> real-money purchases are refused (pearl cosmetics still work).
  */
 export function storeMode(env: NodeJS.ProcessEnv = process.env): StoreMode {
-  const mode = env.STORE_MODE ?? (env.ENVIRONMENT === "production" ? "off" : "fake");
-  if (mode === "fake" && env.ENVIRONMENT === "production") return "off";
+  // Same normalisation as config.ts::parseEnvironment, so " production " is production.
+  const production = (env.ENVIRONMENT ?? "").trim().toLowerCase() === "production";
+  const mode = env.STORE_MODE?.trim().toLowerCase() || (production ? "off" : "fake");
+  if (mode === "fake" && production) return "off";
   if (mode === "play" && (!env.GOOGLE_PLAY_PACKAGE_NAME || !env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON)) return "off";
   return mode === "fake" || mode === "play" ? mode : "off";
 }
@@ -106,15 +108,19 @@ export class AdMobSsvVerifier {
     const at = rawQuery.indexOf("&signature=");
     if (at < 0) return null;
     const content = rawQuery.slice(0, at);
-    const params = new URLSearchParams(rawQuery);
-    const signature = params.get("signature");
-    const keyId = params.get("key_id");
+    // AdMob puts signature and key_id last. Anything else after the signed
+    // content is unsigned, so the callback is refused rather than trusted.
+    const tail = new URLSearchParams(rawQuery.slice(at + 1));
+    if ([...tail.keys()].some((k) => k !== "signature" && k !== "key_id")) return null;
+    const signature = tail.get("signature");
+    const keyId = tail.get("key_id");
     if (!signature || !keyId) return null;
     const pem = await this.keyPem(keyId);
     if (!pem) return null;
     const verifier = createVerify("SHA256");
     verifier.update(content);
     const sig = Buffer.from(signature.replace(/-/g, "+").replace(/_/g, "/"), "base64");
-    return verifier.verify(createPublicKey(pem), sig) ? params : null;
+    // Reward fields come only from the signed content.
+    return verifier.verify(createPublicKey(pem), sig) ? new URLSearchParams(content) : null;
   }
 }
