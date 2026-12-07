@@ -38,6 +38,8 @@ var _viewmodel_tool := ""
 var _viewmodel_rest := Transform3D()
 var _swing_whoosh: AudioStreamPlayer
 var _drop_scenes: Dictionary = {}
+signal node_depleted(node: HarvestNode)
+
 var _pending_server := false
 ## True while the player is actively working a node (held or auto in range).
 var engaged := false
@@ -188,6 +190,7 @@ func finish_node(node: HarvestNode) -> void:
 	_on_depleted(node, float(Tools.tool(Tools.best_tool(owned_tools, node.family))["yield"]))
 
 func _on_depleted(node: HarvestNode, tool_yield: float) -> void:
+	node_depleted.emit(node)
 	var amount := node.yield_amount(tool_yield)
 	if server_gather.is_valid() and not node.server_id.is_empty():
 		# Server decides what was earned; we only show the burst.

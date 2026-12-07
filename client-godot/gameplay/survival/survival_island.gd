@@ -30,6 +30,8 @@ var hud: SurvivalHud
 var harvest: HarvestController
 var canopy: CanopyFader
 var companion: TidePuck
+var camp: CampBuilder
+var objectives: ObjectiveTracker
 var _wreck_hint_done := false
 const WRECK_LOCAL := Vector3(-2.6, 0.0, 1.2)
 ## Sun-bleached deck boards (the Kenney atlas wood is toy-orange).
@@ -91,10 +93,25 @@ func _ready() -> void:
 	hud.camp_requested.connect(_open_camp)
 	_populate_offline_world()
 	_build_wreck_and_companion()
+	camp = CampBuilder.new()
+	camp.name = "CampBuilder"
+	camp.player = player
+	camp.hud = hud
+	camp.island = self
+	camp.height_at = func(x: float, z: float) -> float: return bay.terrain_height_at(x, z)
+	add_child(camp)
+	hud.build_pressed.connect(func() -> void: camp.try_build())
+	objectives = ObjectiveTracker.new()
+	objectives.name = "Objectives"
+	objectives.hud = hud
+	objectives.companion = companion
+	objectives.camp = camp
+	add_child(objectives)
 	_refresh_obstacles()
 	if not _token.is_empty():
 		_start_session()
-	hud.subtitle("The Mythos Wake is gone... the Leviathan took her.\nWood first. Then shelter.", 5.0)
+	hud.subtitle("The Leviathan took the Mythos Wake.\nBut the sea hasn't claimed me yet.", 5.0)
+	harvest.node_depleted.connect(_on_first_harvest)
 
 func _tune_bay() -> void:
 	for camera_name in ["gameplay_camera", "cinematic_camera"]:
@@ -270,6 +287,14 @@ func _build_wreck_and_companion() -> void:
 	barrel.global_position.y += 0.3
 	IslesArtDirection.apply(barrel, _key_light())
 
+var _first_palm_done := false
+
+func _on_first_harvest(node: HarvestNode) -> void:
+	if _first_palm_done or node.family not in ["palm", "tree"]:
+		return
+	_first_palm_done = true
+	hud.subtitle("One palm down.\nWood enough to start again.", 4.0)
+
 func _key_light() -> Vector3:
 	return -IslesArtDirection.sun_rays()
 
@@ -310,7 +335,7 @@ func _process(delta: float) -> void:
 		near.y = 0.0
 		if near.length() < 7.0:
 			_wreck_hint_done = true
-			hud.subtitle("A whimper... something's alive under the wreck!", 4.0)
+			hud.subtitle("Wait. That sound... beneath the wreckage.\nSomething's still alive.", 4.5)
 	if _client != null and _client.is_authenticated():
 		_move_clock += delta
 		if player.move_input.length() > 0.1 and _move_clock >= MOVE_INTERVAL:
@@ -335,6 +360,8 @@ func _start_session() -> void:
 	harvest.server_gather = func(resource_id: String) -> String: return _client.request_gather(resource_id)
 	if companion:
 		companion.autonomous_work = false
+	if camp:
+		camp.live = true
 	hud.show_camp = true
 	# Authored nodes become scenery; only server resources are harvestable.
 	for node in get_tree().get_nodes_in_group("harvest_node"):
@@ -426,7 +453,31 @@ func capture_pose(pose: String) -> void:
 			companion.rotation.y = atan2(player.global_position.x - companion.global_position.x, player.global_position.z - companion.global_position.z)
 			companion.set_process(false)
 			companion._play("Yes")
-			hud.subtitle("It chirps and won't leave your side.\nTide-Puck joins you!", 6.0)
+			hud.subtitle("Here, eat. I'll call you Tide-Puck.", 6.0)
+		"camp_dusk":
+			_wreck_hint_done = true
+			companion.state = TidePuck.State.FOLLOW
+			for plank in companion._planks:
+				plank.visible = false
+			var fire_spot := _height_local(Vector3(-0.4, 0, 2.6))
+			camp.place("campfire", fire_spot, 0.0, false)
+			camp.place("lean_to", _height_local(Vector3(-1.4, 0, 4.4)), PI * 0.1, false)
+			companion.global_position = fire_spot + Vector3(0.7, 0, 0.5)
+			companion.global_position.y = bay.terrain_height_at(companion.global_position.x, companion.global_position.z)
+			companion.set_process(false)
+			companion._play("Idle")
+			_place_facing(Vector3(2.4, 0, 0.6), fire_spot + Vector3(-0.4, 0.4, 0.8), -0.2, false)
+			var sun := bay.get_node_or_null("WarmSun") as DirectionalLight3D
+			if sun:
+				sun.light_color = Color(1.0, 0.62, 0.42)
+				sun.light_energy = 0.9
+			hud.subtitle("A roof of sailcloth from the wreck. Tonight we sleep dry.", 6.0)
+		"camp_close":
+			_wreck_hint_done = true
+			var spot := _height_local(Vector3(-1.4, 0, 4.4))
+			camp.place("lean_to", spot, PI * 0.1, false)
+			camp.place("campfire", _height_local(Vector3(-0.4, 0, 2.6)), 0.0, false)
+			_place_facing(Vector3(0.6, 0, 1.4), spot + Vector3(0, 0.8, 0), -0.1, false)
 		"companion_work":
 			var palm := _nearest_node(_height_local(Vector3(3.4, 0, 5.4)))
 			if palm:

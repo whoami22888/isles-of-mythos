@@ -107,3 +107,16 @@ Byte-identical copies of files already admitted on `feat/opening-sequence` (`ass
 | `audio/companion_bark.ogg` | `b6b7797f714e50b15178b7e7a8805ca651d7dd052fff1bc764a3a5f14a20dc15` | pauliuw, "Dog sounds" (OpenGameArt), `Dog Bark.wav`, CC0-1.0, Vorbis re-encode |
 | `audio/companion_crunch.ogg` | `a9d01831fab133074ea09718de803c717f47be0fa18630a0d4fe082ba0a5fcf8` | StarNinjas, "7 eating crunches" (OpenGameArt), `crunch.1.ogg`, CC0-1.0 |
 
+
+## First camp (CC0-1.0)
+
+| File | SHA-256 | Source |
+|---|---|---|
+| `kenney_survival/campfire-pit.glb` | `a78ce38de408456649146077e1917d70bb39f7c87c3c7370276d809d2409b0ab` | Kenney Survival Kit (same archive as above), `GLB format/campfire-pit.glb` |
+| `kenney_survival/tent-canvas.glb` | `efc4bca46a22e4cc4fe391aeafba161c24bc39bfa75e192c57eaacaf686f9717` | same kit, `GLB format/tent-canvas.glb` |
+| `kenney_survival/bedroll.glb` | `2ad9baa2d800845195c7c92bd8423b0d99519530dee0afd3bd0ac4b2e255d728` | same kit, `GLB format/bedroll.glb` |
+| `kenney_survival/Textures/colormap_weathered.png` | `313736842f2a84ee03210659cb9b02b251722b9db88797168efd011c72eeb4f4` | Derived from the kit's `colormap.png` (desaturated 0.4, brightness 0.78, 25 % blend to #78685A) so camp pieces match the art direction |
+| `fx/flame_02.png` | `6e14d257fc5623e9dd50e2d7ca0b832e17ce9582e17ed53bffa236860c09b10d` | Kenney Particle Pack, `PNG/flame_02.png`, re-saved RGB (byte-identical to the copy admitted on `feat/opening-sequence`) |
+| `fx/smoke_01.png` | `432fa66ed0083e0ce8e890bb7305aed66f8874750b47bcb26d8661b56e69e665` | Kenney Particle Pack, `PNG/smoke_01.png`, luminance in alpha (same as above) |
+| `fx/License.txt` | `dabd7cc9f78caf9dd0e0c2dbf27eca9c22383bed5bf035bc26341a246b748cc6` | Kenney Particle Pack licence (CC0) |
+| `audio/campfire_crackle.ogg` | `f922929805bc6afdf0a35727fa3998033db544c1b6f62ed3aeab94341ed6ddeb` | AntumDeluge, "Fire Crackling" (OpenGameArt), `fire-1_0.ogg`, CC0-1.0 |

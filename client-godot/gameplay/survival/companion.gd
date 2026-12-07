@@ -52,6 +52,7 @@ var _bite_clock := 0.0
 var _idle_clock := 0.0
 var _whimper_clock := 0.0
 var _carry_model: Node3D
+var _said_work := false
 
 func _ready() -> void:
 	_model = (load(MODEL) as PackedScene).instantiate()
@@ -110,7 +111,7 @@ func _free_from_wreck() -> void:
 		tween.tween_property(plank, "global_position:y", plank.global_position.y - 0.1, 0.2)
 	_say(_bark, 1.25)
 	_play("Jump")
-	hud.subtitle("Easy, little one. You're free.\nYou're hurt... and starving.", 4.0)
+	hud.subtitle("Easy, little one. You're safe now.", 4.0)
 
 func _feed() -> void:
 	state = State.FOLLOW
@@ -121,7 +122,7 @@ func _feed() -> void:
 	tween.tween_callback(func() -> void:
 		_play("Dance")
 		_say(_bark, 1.35))
-	hud.subtitle("It chirps and won't leave your side.\nTide-Puck joins you!", 4.5)
+	hud.subtitle("Here, eat. I'll call you Tide-Puck.", 4.5)
 	bonded.emit()
 
 func is_bonded() -> bool:
@@ -174,7 +175,11 @@ func _update_follow(delta: float) -> void:
 		if next != null:
 			work_target = next
 			state = State.WORK
-			hud.toast("Tide-Puck goes to gather wood")
+			if not _said_work:
+				_said_work = true
+				hud.subtitle("Coming with me, are you?\nTry that palm, Tide-Puck. I'll be right here.", 4.5)
+			else:
+				hud.toast("Tide-Puck goes to gather wood")
 			_idle_clock = 0.0
 			return
 	var goal := player.global_position - player.flat_forward() * 0.4 + _side() * 1.1
@@ -229,6 +234,8 @@ func _deliver() -> void:
 		harvest.credit_companion_haul(global_position, carried_item, carried)
 		hauls_delivered += 1
 		hud.toast("Tide-Puck hauled +%d %s" % [carried, carried_item.capitalize()])
+		if hauls_delivered == 1:
+			hud.subtitle("Your first haul! Well done, little mate.\nWe'll make a home here yet.", 4.5)
 	carried = 0
 	_show_carry(false)
 	_play("Yes")
