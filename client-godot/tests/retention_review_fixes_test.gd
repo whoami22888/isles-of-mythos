@@ -34,6 +34,25 @@ func _initialize() -> void:
 	scene.open_quests("daily")
 	if not "/daily-objectives" in calls:
 		failures.append("opening Quests refreshes live progress (%s)" % [calls])
+	# A transient choice-write failure retries; a refusal reports and refetches.
+	var codes := [503, 200]
+	var posts: Array = []
+	scene.retention.choice_retry_seconds = 0.05
+	scene.retention.request_sender = func(_m: int, path: String, _b: Variant, done: Callable) -> void:
+		posts.append(path)
+		if path == "/story/choice":
+			done.call(codes.pop_front() if not codes.is_empty() else 200, {})
+	scene.retention.record_choice("wreck_crystal", "shatter")
+	await create_timer(0.3).timeout
+	if posts.count("/story/choice") != 2:
+		failures.append("choice write retried after 503 (%s)" % [posts])
+	# Live calendar history marks a returning player.
+	scene.retention.request_sender = func(_m: int, path: String, _b: Variant, done: Callable) -> void:
+		if path == "/login-calendar":
+			done.call(200, {"day": 4, "claimedToday": false, "daysClaimed": 3})
+	scene.retention.refresh()
+	if scene.retention.days_claimed != 3:
+		failures.append("server daysClaimed adopted (%d)" % scene.retention.days_claimed)
 	if failures.is_empty():
 		print("RETENTION_REVIEW_FIXES_TEST PASS")
 		quit(0)
