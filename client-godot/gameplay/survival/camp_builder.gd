@@ -138,7 +138,7 @@ func place(recipe_id: String, spot: Vector3, yaw: float, animate := true) -> Nod
 		var tween := create_tween()
 		tween.tween_interval(5.0)
 		tween.tween_callback(func() -> void:
-			hud.subtitle("Smoke, far along the coast...\nSomeone else made it ashore.", 6.0))
+			hud.subtitle("Smoke inland. Someone's made camp.\nUTC privateers? Or someone worth trusting?\nStorm's coming. Good thing we've a roof.", 7.0))
 	return root
 
 func _light_fire(root: Node3D) -> void:

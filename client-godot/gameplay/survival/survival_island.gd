@@ -103,7 +103,8 @@ func _ready() -> void:
 	_refresh_obstacles()
 	if not _token.is_empty():
 		_start_session()
-	hud.subtitle("The Mythos Wake is gone... the Leviathan took her.\nWood first. Then shelter.", 5.0)
+	hud.subtitle("The Leviathan took the Mythos Wake.\nBut the sea hasn't claimed me yet.", 5.0)
+	harvest.node_depleted.connect(_on_first_harvest)
 
 func _tune_bay() -> void:
 	for camera_name in ["gameplay_camera", "cinematic_camera"]:
@@ -279,6 +280,14 @@ func _build_wreck_and_companion() -> void:
 	barrel.global_position.y += 0.3
 	IslesArtDirection.apply(barrel, _key_light())
 
+var _first_palm_done := false
+
+func _on_first_harvest(node: HarvestNode) -> void:
+	if _first_palm_done or node.family not in ["palm", "tree"]:
+		return
+	_first_palm_done = true
+	hud.subtitle("One palm down.\nWood enough to start again.", 4.0)
+
 func _key_light() -> Vector3:
 	return -IslesArtDirection.sun_rays()
 
@@ -319,7 +328,7 @@ func _process(delta: float) -> void:
 		near.y = 0.0
 		if near.length() < 7.0:
 			_wreck_hint_done = true
-			hud.subtitle("A whimper... something's alive under the wreck!", 4.0)
+			hud.subtitle("Wait. That sound... beneath the wreckage.\nSomething's still alive.", 4.5)
 	if _client != null and _client.is_authenticated():
 		_move_clock += delta
 		if player.move_input.length() > 0.1 and _move_clock >= MOVE_INTERVAL:
@@ -437,7 +446,7 @@ func capture_pose(pose: String) -> void:
 			companion.rotation.y = atan2(player.global_position.x - companion.global_position.x, player.global_position.z - companion.global_position.z)
 			companion.set_process(false)
 			companion._play("Yes")
-			hud.subtitle("It chirps and won't leave your side.\nTide-Puck joins you!", 6.0)
+			hud.subtitle("Here, eat. I'll call you Tide-Puck.", 6.0)
 		"camp_dusk":
 			_wreck_hint_done = true
 			companion.state = TidePuck.State.FOLLOW

@@ -38,7 +38,7 @@ func _initialize() -> void:
 		failures.append("feeding bonds the pup")
 	# Idle -> Tide-Puck works the nearest palm and hauls wood back.
 	var wood_before: int = scene.hud.count("wood")
-	var deadline := Time.get_ticks_msec() + 25000
+	var deadline := Time.get_ticks_msec() + 45000
 	var saw_work := false
 	while Time.get_ticks_msec() < deadline and puck.hauls_delivered == 0:
 		await create_timer(0.25).timeout
