@@ -102,6 +102,9 @@ func _tune_bay() -> void:
 		var grove := bay.get_node_or_null(dressing)
 		if grove:
 			grove.visible = false
+	var sun := bay.get_node_or_null("WarmSun") as DirectionalLight3D
+	if sun:
+		IslesArtDirection.configure_sun(sun)
 	var ship = bay.get("ship_focal")
 	if ship is Node3D:
 		(ship as Node3D).position = Vector3(-17.0, (ship as Node3D).position.y, -9.0)
@@ -178,6 +181,10 @@ func spawn_node(family: String, path: String, world_position: Vector3, height: f
 	node.setup(load(path), _fit_scale(path, height), sounds)
 	if family == "palm":
 		_tint(node, PALM_TINT)
+	# One art direction across CC0 kit models (V3 anti-asset-flip); Poly
+	# Haven photogrammetry rocks/ferns keep their PBR materials.
+	if family == "palm":
+		IslesArtDirection.apply(node, _key_light())
 	node.add_to_group("harvest_node")
 	return node
 
@@ -217,6 +224,9 @@ func _populate_offline_world() -> void:
 	for local in [Vector3(-2.6, 0, 3.4), Vector3(1.2, 0, 4.2), Vector3(4.4, 0, 4.0)]:
 		spawn_node("bush", FERN, _height_local(local), 0.9, rng.randf_range(0, TAU))
 	# Camp props: the landing spot reads as a place to build, not an empty plane.
+
+func _key_light() -> Vector3:
+	return -IslesArtDirection.sun_rays()
 
 func _tint(root: Node, tint: Color) -> void:
 	for child in root.find_children("*", "MeshInstance3D", true, false):

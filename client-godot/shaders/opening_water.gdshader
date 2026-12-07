@@ -2,8 +2,8 @@ shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
 
 uniform sampler2D depth_tex : hint_depth_texture, filter_linear, repeat_disable;
-uniform vec3 shallow_color : source_color = vec3(0.05, 0.72, 0.70);
-uniform vec3 deep_color : source_color = vec3(0.015, 0.12, 0.38);
+uniform vec3 shallow_color : source_color = vec3(0.05, 0.36, 0.40);
+uniform vec3 deep_color : source_color = vec3(0.01, 0.07, 0.15);
 uniform vec3 sun_dir = vec3(0.42, 0.48, 0.28);
 uniform vec4 ship_a = vec4(0.0);
 uniform vec4 ship_b = vec4(0.0);
@@ -62,7 +62,7 @@ void fragment() {
 	float behind = max(-scene_view.z, 0.001);
 	float thickness = behind - surface;
 	float dist = length(v_world - CAMERA_POSITION_WORLD);
-	float depth_fade = clamp(dist / 85.0, 0.08, 1.0);
+	float depth_fade = clamp(dist / 45.0, 0.25, 1.0);
 	vec3 water = mix(shallow_color, deep_color, depth_fade);
 	water = mix(water, water * vec3(0.78, 0.84, 0.9), storm * 0.25);
 	float shore = 0.0;
@@ -72,10 +72,12 @@ void fragment() {
 	float crest = smoothstep(0.35, 1.05, v_crest) * 0.22;
 	float wake = wake_band(v_world.xz, ship_a) + wake_band(v_world.xz, ship_b);
 	float foam = clamp(shore * 0.9 + crest + wake * 0.75, 0.0, 1.0);
-	ALBEDO = mix(water, vec3(0.82, 0.96, 0.95), foam);
-	ROUGHNESS = mix(0.05, 0.42, foam);
+	ALBEDO = mix(water, vec3(0.82, 0.92, 0.92), foam * 0.85);
+	// Open ocean: a moderately rough, low-specular surface so the bright sky
+	// does not mirror across the whole sea as white sheets.
+	ROUGHNESS = mix(0.16, 0.5, foam);
 	METALLIC = 0.0;
-	SPECULAR = 0.55;
+	SPECULAR = 0.28;
 	vec3 n = normalize(NORMAL);
 	vec3 sun = normalize(sun_dir);
 	vec3 view_dir = normalize(VIEW);

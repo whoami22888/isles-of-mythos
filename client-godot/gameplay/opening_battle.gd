@@ -13,6 +13,17 @@ const CLIFF_SCENE := "res://assets/external/polyhaven/coastal_cliff_01/coastal_c
 const CLIFF_ALBEDO := "res://assets/external/polyhaven/coastal_cliff_01/textures/coastal_cliff_01_diff_1k.jpg"
 const CLIFF_NORMAL := "res://assets/external/polyhaven/coastal_cliff_01/textures/coastal_cliff_01_nor_gl_1k.jpg"
 const KENNEY := "res://assets/opening/kenney/"
+## Quaternius Ultimate Modular Men (CC0): rigged, realistically proportioned
+## humans with Idle/Walk/Run/Interact/Sword_Slash/Roll clips.
+const UMC := "res://assets/rebuild/quaternius_umc/"
+const ACTOR_MODELS := {
+	"Captain": "Adventurer.glb", "CrewA": "Beach.glb", "CrewB": "Farmer.glb",
+	"CrewC": "Casual_2.glb", "CrewD": "Beach.glb", "Navy": "King.glb", "NavyB": "Casual_2.glb",
+}
+const LOOPED_CLIPS := ["Idle", "Walk", "Run", "Interact", "Idle_Sword", "Idle_Neutral"]
+const TENTACLE_SCENE := "res://assets/rebuild/quaternius_pirate/Enemy_Tentacle.glb"
+const QPIRATE := "res://assets/rebuild/quaternius_pirate/"
+const PALM_SCENE := "res://assets/rebuild/palms/grab3d-palm-tree-light.glb"
 const DISPLAY_FONT := "res://assets/fonts/PirataOne-Regular.ttf"
 const UI_FONT := "res://assets/fonts/IMFeENrm28P.ttf"
 const FLAG_PATH := "user://opening_battle.cfg"
@@ -37,6 +48,9 @@ var _clock := 0.0
 var _capture := false
 var _finished := false
 var _storm := 0.32
+# V3 sun colour/energy; the direction stays the cinematic's own back-three-
+# quarter key (the V3 yaw put the sun straight behind the navy galleon and
+# turned the sea into glare in the deck shots).
 var _sun_rays := Vector3(0.46, -0.58, 0.34).normalized()
 var _shake := 0.0
 var _misses := 0
@@ -143,6 +157,7 @@ func _process(delta: float) -> void:
 	_update_camera(delta)
 	_update_player(delta)
 	_update_boarders(delta)
+	_update_crew(delta)
 	_update_leviathan(delta)
 	_update_beat(delta)
 
@@ -200,6 +215,8 @@ func _enter_impact() -> void:
 	_fire_button.visible = false
 	_say("Hit. She's smoking.")
 	_fire_broadside(true)
+	if not _capture:
+		IslesArtDirection.hit_stop(get_tree())
 
 func _enter_target() -> void:
 	_beat = Beat.TARGET
@@ -246,8 +263,11 @@ func _enter_rise() -> void:
 	_say("")
 	_sail_speed = 0.0
 	if _water_mat:
-		_water_mat.set_shader_parameter("shallow_color", Color(0.25, 1.0, 0.78))
-		_water_mat.set_shader_parameter("deep_color", Color(0.02, 0.22, 0.28))
+		_water_mat.set_shader_parameter("deep_color", Color(0.02, 0.12, 0.18))
+	# Tentacles erupt around both galleons (between them), not off in the distance.
+	if _leviathan and _player_ship and _enemy_ship:
+		var mid := (_player_ship.global_position + _enemy_ship.global_position) * 0.5
+		_leviathan.global_position = Vector3(mid.x, _leviathan.global_position.y, mid.z)
 	_play(AUDIO_ROAR, -4.0)
 	_shake = 0.85
 
@@ -399,7 +419,9 @@ func _update_player(delta: float) -> void:
 	var wish := Vector3(_keys.x + _stick.x, 0.0, _keys.y + _stick.y)
 	if wish.length() > 1.0:
 		wish = wish.normalized()
-	if _dodge_cool > 0.55:
+	if _attack_cool > 0.12:
+		_show_pose("attack")
+	elif _dodge_cool > 0.55:
 		_show_pose("jump")
 	elif wish.length() > 0.15:
 		_show_pose("run")
@@ -447,11 +469,17 @@ func _update_boarders(delta: float) -> void:
 		flat.y = boarder.global_position.y
 		var offset := flat - boarder.global_position
 		if offset.length() > 1.35:
+			_actor_clip(boarder, "Run")
+			boarder.rotation.y = atan2(offset.x, offset.z)
 			boarder.global_position += offset.normalized() * 2.1 * delta
 			boarder.global_position.y = _player.global_position.y
 		else:
 			var cool := float(boarder.get_meta("cool")) - delta
+			var rig := _find_player(boarder)
+			if rig == null or rig.current_animation != "Sword_Slash" or not rig.is_playing():
+				_actor_clip(boarder, "Idle_Sword")
 			if cool <= 0.0 and _player_iframes <= 0.0:
+				_actor_clip(boarder, "Sword_Slash")
 				_player_hp -= 1
 				_refresh_hp()
 				_shake = 0.35
@@ -476,7 +504,9 @@ func _update_camera(_delta: float) -> void:
 	var focus := _player.global_position + Vector3(0, 1.5, 0) - aft * 4.0
 	if _enemy_ship and _beat < Beat.RISE:
 		focus = focus.lerp(_enemy_ship.global_position + Vector3(0, 5.0, 0), 0.7)
-	var wanted := _player.global_position + aft * 2.4 + side * 2.2 + Vector3(0, 1.85, 0)
+	# Sit inboard of the shrouds (not out at the rail) so rigging frames the
+	# shot instead of cross-hatching it.
+	var wanted := _player.global_position + aft * 2.8 + side * 0.9 + Vector3(0, 2.1, 0)
 	if _beat >= Beat.RISE:
 		wanted = _player.global_position + aft * 10.0 + side * 4.0 + Vector3(0, 7.0, 0)
 		if _leviathan:
@@ -495,8 +525,13 @@ func _update_leviathan(delta: float) -> void:
 	if _leviathan == null or _beat < Beat.RISE:
 		return
 	_leviathan_rise = move_toward(_leviathan_rise, 1.0 if _beat == Beat.RISE or _beat == Beat.SMASH else 0.7, delta * 0.22)
-	_leviathan.position.y = lerpf(-16.0, 2.5, _leviathan_rise)
-	_leviathan.rotation.y += delta * 0.15
+	_leviathan.position.y = lerpf(-20.0, -1.5, _leviathan_rise)
+	for pivot in _leviathan.get_children():
+		var phase := float(pivot.get_meta("phase", 0.0))
+		var t := _clock * 0.9 + phase
+		# Slow writhing sway, each limb out of phase.
+		pivot.rotation.x = sin(t) * 0.22
+		pivot.rotation.z = cos(t * 0.8) * 0.18
 
 func _build_environment() -> void:
 	var world := WorldEnvironment.new()
@@ -516,11 +551,11 @@ func _build_environment() -> void:
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_exposure = 1.08
 	env.adjustment_enabled = true
-	env.adjustment_saturation = 1.24
+	env.adjustment_saturation = 1.04
 	env.adjustment_contrast = 1.06
 	env.adjustment_brightness = 1.03
 	env.glow_enabled = true
-	env.glow_intensity = 0.32
+	env.glow_intensity = 0.18
 	env.glow_strength = 0.7
 	env.glow_bloom = 0.1
 	env.glow_hdr_threshold = 0.95
@@ -538,8 +573,8 @@ func _build_environment() -> void:
 	var sun := DirectionalLight3D.new()
 	sun.name = "Sun"
 	sun.basis = Basis.looking_at(_sun_rays, Vector3.UP)
-	sun.light_color = Color(1.0, 0.9, 0.72)
-	sun.light_energy = 1.45
+	sun.light_color = IslesArtDirection.SUN_COLOR
+	sun.light_energy = IslesArtDirection.SUN_ENERGY
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.directional_shadow_max_distance = 160.0
@@ -591,39 +626,11 @@ func _build_island() -> void:
 	sand.position = Vector3(0, 0.55, 0)
 	island.add_child(sand)
 	_place_model(island, CLIFF_SCENE, "Cliff", Vector3(-6, 0.2, 8), Vector3(0, 0.4, 0), 1.05)
-	_place_model(island, KENNEY + "tower-complete-small.glb", "Watchtower", Vector3(-2, 8.2, 6), Vector3.ZERO, 1.8)
-	_place_model(island, KENNEY + "palm-detailed-straight.glb", "PalmA", Vector3(10, 0.55, -6), Vector3(0, 0.6, 0), 1.7)
-	_place_model(island, KENNEY + "palm-bend.glb", "PalmB", Vector3(16, 0.55, 2), Vector3(0, 1.2, 0), 1.6)
-	_place_model(island, KENNEY + "palm-detailed-straight.glb", "PalmC", Vector3(-16, 0.55, -8), Vector3(0, 2.1, 0), 1.5)
-	_place_model(island, KENNEY + "rocks-sand-a.glb", "Rocks", Vector3(20, 0.2, 10), Vector3(0, 0.2, 0), 1.4)
-	_place_model(island, KENNEY + "structure-platform-dock.glb", "Dock", Vector3(24, 0.1, -4), Vector3(0, 1.1, 0), 2.4)
-	_place_model(island, KENNEY + "ship-pirate-large.glb", "BeachedHull", Vector3(8, 0.7, 12), Vector3(0.15, 2.4, 0.05), 1.15)
-	var falls := MeshInstance3D.new()
-	falls.name = "Waterfall"
-	var sheet := PlaneMesh.new()
-	sheet.size = Vector2(6.5, 11.0)
-	sheet.orientation = PlaneMesh.FACE_Z
-	falls.mesh = sheet
-	var fall_mat := ShaderMaterial.new()
-	fall_mat.shader = load("res://shaders/opening_falls.gdshader")
-	falls.material_override = fall_mat
-	falls.position = Vector3(-4, 6.2, 2.5)
-	island.add_child(falls)
-	var cone := MeshInstance3D.new()
-	cone.name = "Volcano"
-	var shape := CylinderMesh.new()
-	shape.top_radius = 1.6
-	shape.bottom_radius = 14.0
-	shape.height = 26.0
-	shape.radial_segments = 24
-	cone.mesh = shape
-	var lava := ShaderMaterial.new()
-	lava.shader = load("res://shaders/opening_lava.gdshader")
-	lava.set_shader_parameter("rock_tex", load(CLIFF_ALBEDO))
-	lava.set_shader_parameter("rock_normal", load(CLIFF_NORMAL))
-	cone.material_override = lava
-	cone.position = Vector3(-18, 13.0, 36)
-	island.add_child(cone)
+	# Real CC0 palms (Grab3D) along the beach instead of toy Kenney props;
+	# no procedural volcano cone or waterfall sheet.
+	for spot in [Vector3(10, 0.55, -6), Vector3(16, 0.55, 2), Vector3(-16, 0.55, -8), Vector3(4, 0.55, -10), Vector3(22, 0.55, -2), Vector3(-9, 0.55, -12), Vector3(13, 0.55, 8)]:
+		var palm := _place_model(island, PALM_SCENE, "Palm", spot, Vector3(0, randf() * TAU, 0), 1.0)
+		palm.scale = Vector3.ONE * randf_range(1.2, 1.55)
 
 func _build_galleon(node_name: String, player_side: bool) -> Node3D:
 	var ship := Node3D.new()
@@ -640,16 +647,15 @@ func _build_galleon(node_name: String, player_side: bool) -> Node3D:
 	_deck_center = deck["center"]
 	if player_side:
 		_deck_half = deck["half"]
-	var cannon := _place_model(ship, KENNEY + "cannon.glb", "Cannon", _deck_center + Vector3(1.4, 0.0, 1.7), Vector3(0, PI * 0.5, 0), 0.72)
-	var powder := _place_model(ship, KENNEY + "barrel.glb", "Powder", _deck_center + Vector3(-0.2, 0.0, 1.15), Vector3.ZERO, 0.62)
+	var cannon := _fit_height(_place_model(ship, QPIRATE + "Prop_Cannon.glb", "Cannon", _deck_center + Vector3(1.4, 0.0, 1.7), Vector3(0, PI * 0.5, 0), 1.0), 0.75)
+	var powder := _fit_height(_place_model(ship, QPIRATE + "Prop_Barrel.glb", "Powder", _deck_center + Vector3(-0.2, 0.0, 1.15), Vector3.ZERO, 1.0), 0.8)
 	var ball := _place_model(ship, KENNEY + "cannon-ball.glb", "Ball", _deck_center + Vector3(0.45, 0.15, 1.15), Vector3.ZERO, 0.55)
 	if player_side:
 		_cannon = cannon
 		_powder = powder
 		_ball = ball
-	_place_model(ship, KENNEY + "barrel.glb", "Barrel", _deck_center + Vector3(2.2, 0.0, -1.15), Vector3(0, 0.4, 0), 0.58)
+	_fit_height(_place_model(ship, QPIRATE + "Prop_Barrel.glb", "Barrel", _deck_center + Vector3(2.2, 0.0, -1.15), Vector3(0, 0.4, 0), 1.0), 0.8)
 	_place_model(ship, KENNEY + "chest.glb", "Chest", _deck_center + Vector3(-2.4, 0.0, -0.9), Vector3(0, 0.8, 0), 0.55)
-	_place_model(ship, KENNEY + "flag-pirate.glb" if player_side else KENNEY + "flag.glb", "Flag", _deck_center + Vector3(-3.4, 0.2, 0.0), Vector3.ZERO, 1.6)
 	_dress_flags(ship)
 	if player_side:
 		_player = _make_actor(ship, "Captain", _deck_center + Vector3(2.4, 0.0, -0.15))
@@ -660,44 +666,87 @@ func _place_crew() -> void:
 		var player_deck := _measure_deck(_player_ship)
 		_deck_center = player_deck["center"]
 		_deck_half = player_deck["half"]
-		_crew.append(_make_actor(_player_ship, "CrewA", _deck_center + Vector3(1.8, 0.0, -0.8)))
-		_crew.append(_make_actor(_player_ship, "CrewB", _deck_center + Vector3(-1.6, 0.0, 0.9)))
+		# Each sailor walks a short deck route and then works a station
+		# (hauling lines, hefting shot) before heading back: the deck is alive.
+		_add_worker(_player_ship, "CrewA", _deck_center + Vector3(1.8, 0.0, -0.8), _deck_center + Vector3(-0.8, 0.0, -1.0), "Interact")
+		_add_worker(_player_ship, "CrewB", _deck_center + Vector3(-1.6, 0.0, 0.9), _deck_center + Vector3(-3.0, 0.0, 0.4), "Interact")
+		_add_worker(_player_ship, "CrewC", _deck_center + Vector3(0.6, 0.0, 1.3), _deck_center + Vector3(3.0, 0.0, 1.0), "Idle_Sword")
+		_add_worker(_player_ship, "CrewD", _deck_center + Vector3(-2.6, 0.0, -0.6), _deck_center + Vector3(-0.4, 0.0, 0.2), "Interact")
 	if _enemy_ship:
 		var navy_deck := _measure_deck(_enemy_ship)
-		_crew.append(_make_actor(_enemy_ship, "Navy", navy_deck["center"] + Vector3(0.4, 0.0, 0.2)))
+		var navy_center: Vector3 = navy_deck["center"]
+		_add_worker(_enemy_ship, "Navy", navy_center + Vector3(0.4, 0.0, 0.2), navy_center + Vector3(2.4, 0.0, 0.4), "Idle_Sword")
+		_add_worker(_enemy_ship, "NavyB", navy_center + Vector3(-1.6, 0.0, -0.4), navy_center + Vector3(-0.2, 0.0, -1.0), "Interact")
+
+func _add_worker(ship: Node3D, actor_name: String, start: Vector3, station: Vector3, work_clip: String) -> void:
+	var actor := _make_actor(ship, actor_name, start)
+	actor.set_meta("a", actor.position)
+	actor.set_meta("b", Vector3(station.x, actor.position.y, station.z))
+	actor.set_meta("work_clip", work_clip)
+	actor.set_meta("leg", 0)
+	actor.set_meta("timer", randf_range(0.5, 2.5))
+	_crew.append(actor)
+
+func _update_crew(delta: float) -> void:
+	for actor in _crew:
+		if not is_instance_valid(actor) or not actor.has_meta("a"):
+			continue
+		var timer := float(actor.get_meta("timer")) - delta
+		var leg := int(actor.get_meta("leg"))
+		var target: Vector3 = actor.get_meta("b") if leg == 0 else actor.get_meta("a")
+		if timer > 0.0:
+			# Working (or resting) at the current end of the route.
+			actor.set_meta("timer", timer)
+			_actor_clip(actor, actor.get_meta("work_clip") if leg == 1 else "Idle")
+			continue
+		var offset := target - actor.position
+		offset.y = 0.0
+		if offset.length() < 0.08:
+			actor.set_meta("leg", 1 - leg)
+			actor.set_meta("timer", randf_range(2.5, 4.5) if leg == 0 else randf_range(1.0, 2.0))
+			continue
+		var step := offset.normalized() * minf(1.15 * delta, offset.length())
+		actor.position += step
+		actor.rotation.y = lerp_angle(actor.rotation.y, atan2(offset.x, offset.z), 1.0 - exp(-8.0 * delta))
+		_actor_clip(actor, "Walk")
+
+func _actor_clip(actor: Node, clip: String) -> void:
+	var player := _find_player(actor)
+	if player and player.has_animation(clip) and player.current_animation != clip:
+		player.play(clip, 0.25)
 
 func _make_actor(parent: Node, actor_name: String, at: Vector3) -> Node3D:
 	var actor := Node3D.new()
 	actor.name = actor_name
 	parent.add_child(actor)
 	actor.position = at
-	var rig := _instance_rig()
+	var rig := _instance_rig(actor_name)
 	if rig:
 		rig.name = "Rig"
 		actor.add_child(rig)
+		IslesArtDirection.apply(rig, -_sun_rays)
 	_fit_actor(actor, 1.72)
-	_paint_actor(actor, Color(1, 1, 1))
 	if actor_name == "Captain":
 		_add_blade(actor)
 	return actor
 
-func _instance_rig() -> Node3D:
-	var packed = load(KENNEY + "characterMedium.fbx")
+func _instance_rig(actor_name: String = "") -> Node3D:
+	var file: String = ACTOR_MODELS.get(actor_name, "Casual_2.glb")
+	var packed = load(UMC + file)
 	if packed == null:
 		return null
 	var node = packed.instantiate()
 	if not (node is Node3D):
 		return null
-	var player := AnimationPlayer.new()
-	player.name = "Clips"
-	node.add_child(player)
-	var library := AnimationLibrary.new()
-	player.add_animation_library("", library)
-	_copy_longest_anim(library, KENNEY + "idle.fbx", "Idle")
-	_copy_longest_anim(library, KENNEY + "run.fbx", "Run")
-	_copy_longest_anim(library, KENNEY + "jump.fbx", "Jump")
-	if player.has_animation("Idle"):
-		player.play("Idle")
+	var player := _find_player(node)
+	if player:
+		for clip in LOOPED_CLIPS:
+			if player.has_animation(clip):
+				player.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
+		if player.has_animation("Idle"):
+			player.play("Idle")
+			# De-sync idles so the crew never breathes in unison.
+			player.seek(randf() * player.current_animation_length, true)
 	return node
 
 func _copy_longest_anim(library: AnimationLibrary, path: String, alias: String) -> void:
@@ -728,15 +777,19 @@ func _fit_actor(actor: Node3D, meters: float) -> void:
 	actor.global_position.y += deck_y - fitted.position.y
 
 func _paint_actor(actor: Node3D, tint: Color) -> void:
-	var skin = load(KENNEY + "criminalMaleA.png")
+	# Keep each UMC surface's own colours; tint per surface so uniforms read
+	# (navy boarders in blue) without flattening skin, cloth and hair.
 	for mesh in _meshes(actor):
-		var mat := StandardMaterial3D.new()
-		mat.albedo_texture = skin
-		mat.albedo_color = tint
-		mat.roughness = 0.62
-		mat.metallic = 0.0
-		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-		mesh.material_override = mat
+		var instance := mesh as MeshInstance3D
+		if instance == null:
+			continue
+		for i in instance.get_surface_override_material_count():
+			var source := instance.get_active_material(i)
+			if source == null:
+				continue
+			var mat := source.duplicate() as Material
+			IslesArtDirection.set_color(mat, IslesArtDirection.get_color(source) * tint)
+			instance.set_surface_override_material(i, mat)
 
 func _add_blade(actor: Node3D) -> void:
 	var blade := MeshInstance3D.new()
@@ -796,68 +849,41 @@ func _dress_flags(ship: Node) -> void:
 		mesh.set_surface_override_material(0, mat)
 
 func _build_leviathan() -> void:
+	# The Leviathan is a ring of giant CC0 Quaternius tentacles bursting up
+	# around the galleon (the hull itself stays the focus), not a generated tube.
 	_leviathan = Node3D.new()
 	_leviathan.name = "Leviathan"
 	_leviathan.position = Vector3(8, -16, -18)
 	add_child(_leviathan)
-	var body := MeshInstance3D.new()
-	body.mesh = _serpent_mesh()
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.015, 0.03, 0.045)
-	mat.roughness = 0.42
-	mat.emission_enabled = true
-	mat.emission = Color(0.05, 0.18, 0.16)
-	mat.emission_energy_multiplier = 0.55
-	body.material_override = mat
-	_leviathan.add_child(body)
-	for side in [-1.0, 1.0]:
-		var eye := MeshInstance3D.new()
-		var sphere := SphereMesh.new()
-		sphere.radius = 0.28
-		sphere.height = 0.56
-		eye.mesh = sphere
-		var glow := StandardMaterial3D.new()
-		glow.albedo_color = Color(0.2, 1.0, 0.75)
-		glow.emission_enabled = true
-		glow.emission = Color(0.3, 1.0, 0.7)
-		glow.emission_energy_multiplier = 4.0
-		eye.material_override = glow
-		eye.position = Vector3(side * 0.55, 16.2, 1.1)
-		_leviathan.add_child(eye)
-
-func _serpent_mesh() -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var rings := 26
-	var segments := 14
-	var frames: Array = []
-	for i in rings:
-		var t := float(i) / float(rings - 1)
-		var center := Vector3(sin(t * TAU * 1.15) * 3.4, lerpf(0.0, 18.0, t), cos(t * TAU * 0.65) * 2.2)
-		var radius := lerpf(2.6, 0.45, t)
-		var tangent := Vector3(cos(t * TAU * 1.15), 18.0 / TAU, -sin(t * TAU * 0.65)).normalized()
-		var side := tangent.cross(Vector3.UP).normalized()
-		if side.length() < 0.2:
-			side = Vector3.RIGHT
-		var up := side.cross(tangent).normalized()
-		var ring := PackedVector3Array()
-		for s in segments:
-			var a := TAU * float(s) / float(segments)
-			ring.append(center + (side * cos(a) + up * sin(a)) * radius)
-		frames.append(ring)
-	for i in rings - 1:
-		var a_ring: PackedVector3Array = frames[i]
-		var b_ring: PackedVector3Array = frames[i + 1]
-		for s in segments:
-			var s2 := (s + 1) % segments
-			st.add_vertex(a_ring[s])
-			st.add_vertex(b_ring[s])
-			st.add_vertex(a_ring[s2])
-			st.add_vertex(a_ring[s2])
-			st.add_vertex(b_ring[s])
-			st.add_vertex(b_ring[s2])
-	st.generate_normals()
-	return st.commit()
+	var packed = load(TENTACLE_SCENE)
+	if packed == null:
+		return
+	var skin := StandardMaterial3D.new()
+	skin.albedo_color = Color(0.3, 0.5, 0.47)
+	skin.roughness = 0.38
+	skin.metallic = 0.1
+	skin.rim_enabled = true
+	skin.rim = 0.35
+	for i in 6:
+		var angle := TAU * float(i) / 6.0 + 0.3
+		var radius := 7.5 + float(i % 2) * 3.0
+		var pivot := Node3D.new()
+		pivot.name = "Tentacle%d" % i
+		pivot.position = Vector3(cos(angle) * radius, 0.0, sin(angle) * radius)
+		pivot.rotation.y = -angle + PI * 0.5
+		pivot.set_meta("phase", float(i) * 1.1)
+		_leviathan.add_child(pivot)
+		var model: Node3D = packed.instantiate()
+		pivot.add_child(model)
+		var box := _merged_local_aabb(model)
+		var height := 14.0 + float(i % 3) * 3.0
+		if box.size.y > 0.01:
+			model.scale = Vector3.ONE * (height / box.size.y)
+			model.position.y = -box.position.y * model.scale.y
+		for mesh in _meshes(model):
+			if mesh is MeshInstance3D:
+				(mesh as MeshInstance3D).material_override = skin
+		IslesArtDirection.apply(model, -_sun_rays)
 
 func _build_ui() -> void:
 	var layer := CanvasLayer.new()
@@ -1043,7 +1069,9 @@ func _show_pose(which: String) -> void:
 	if which == "run":
 		clip = "Run"
 	elif which == "jump":
-		clip = "Jump"
+		clip = "Roll"
+	elif which == "attack":
+		clip = "Sword_Slash"
 	if player.has_animation(clip) and player.current_animation != clip:
 		player.play(clip)
 
@@ -1155,17 +1183,26 @@ func _pulse(node: Node3D) -> void:
 
 func _flash_actor(actor: Node3D) -> void:
 	for mesh in _meshes(actor):
-		var mat := mesh.material_override
-		if mat is StandardMaterial3D:
-			var original: Color = (mat as StandardMaterial3D).albedo_color
-			(mat as StandardMaterial3D).albedo_color = Color(1.0, 0.85, 0.55)
+		var instance := mesh as MeshInstance3D
+		if instance == null:
+			continue
+		for i in instance.get_surface_override_material_count():
+			var mat := instance.get_active_material(i)
+			if mat == null:
+				continue
+			if instance.get_surface_override_material(i) == null:
+				mat = mat.duplicate() as Material
+				instance.set_surface_override_material(i, mat)
+			var original: Color = IslesArtDirection.get_color(mat)
+			IslesArtDirection.set_color(mat, Color(1.0, 0.85, 0.55))
 			var tween := create_tween()
-			tween.tween_property(mat, "albedo_color", original, 0.25)
+			tween.tween_method(func(c: Color) -> void: IslesArtDirection.set_color(mat, c), Color(1.0, 0.85, 0.55), original, 0.25)
 
 func _spawn_boarder(index: int, hp: int) -> void:
 	if _enemy_ship == null or _player_ship == null or _player == null:
 		return
-	var boarder := _make_actor(_player_ship, "Boarder%d" % index, _deck_center)
+	var boarder := _make_actor(_player_ship, "NavyB", _deck_center)
+	boarder.name = "Boarder%d" % index
 	boarder.set_meta("hp", hp)
 	boarder.set_meta("stagger", 0.0)
 	boarder.set_meta("cool", 0.8 + float(index) * 0.3)
@@ -1177,6 +1214,13 @@ func _spawn_boarder(index: int, hp: int) -> void:
 	boarder.global_position = from
 	_paint_actor(boarder, Color(0.62, 0.72, 0.95))
 	_boarders.append(boarder)
+
+func _fit_height(holder: Node3D, meters: float) -> Node3D:
+	IslesArtDirection.apply(holder, -_sun_rays)
+	var box := _merged_local_aabb(holder)
+	if box.size.y > 0.01:
+		holder.scale = holder.scale * (meters / box.size.y)
+	return holder
 
 func _place_model(parent: Node, path: String, node_name: String, at: Vector3, rotation: Vector3, scale: float) -> Node3D:
 	var packed = load(path)
@@ -1386,12 +1430,13 @@ func capture_pose(which: String) -> void:
 		_storm = 0.05
 		_say("")
 		if _leviathan:
-			_leviathan.position.y = 4.0
+			_leviathan.position.y = -1.5
+			if _player_ship and _enemy_ship:
+				var mid := (_player_ship.global_position + _enemy_ship.global_position) * 0.5
+				_leviathan.global_position = Vector3(mid.x, -1.5, mid.z)
 			_lock_camera = true
 			_camera.global_position = _leviathan.global_position + Vector3(26.0, 12.0, 18.0)
 			_camera.look_at(_leviathan.global_position + Vector3(0.0, 8.0, 0.0), Vector3.UP)
-		if _water_mat:
-			_water_mat.set_shader_parameter("shallow_color", Color(0.25, 1.0, 0.78))
 	else:
 		_enter_powder()
 		_clock = 0.2

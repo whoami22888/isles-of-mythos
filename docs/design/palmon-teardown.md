@@ -99,3 +99,11 @@ Copy: proximity verbs, walk-over pickups, loot-flies-to-UI, plot-edge spending, 
 cap loop, squad auto-battle + beam capture, spend ladder structure.
 Do not copy: Palmon creature designs/names, Lilith/Ursa UI art, icons, audio, text, store art, the word "Palmon", "Pallite",
 "Palcatcher", or any of their code.
+
+## Takeaways from Shane's Gemini chat (7 Dec 2026)
+- The game is **Palmon: Survival mechanics plus Call of Dragons strategy**: survival harvesting, capture and creature labour up front; base, territory and KvK behind it.
+- Godot 4.x **Mobile renderer**, with 60 FPS on the S23 Ultra as a hard target.
+- Avoid the "asset flip" look: one art direction across all CC0 kits (shared cel-PBR shader, palette, sun and post). This is implemented as `IslesArtDirection`.
+- Hybrid monetisation: rewarded video, VIP convenience, season pass, 14-day LiveOps with boss raids.
+- **V3 supersedes V2** (owner correction t279u). The full V3 text and spec are in `commercial-blueprint-v3.md`; the merged view is in `source-of-truth.md`.
+- The Codex sailing work (migration 040) is already on main and was not redone.
