@@ -37,9 +37,13 @@ func run() -> void:
 		if absf(h - 1.6) > 0.15:  # idle poses bob and raise weapons
 			failures.append("%s height %.2f" % [role, h])
 		var anim := IslesPirateCast.find_player(actor)
-		for clip in ["Idle", "Walk", "Idle_Neutral", "Interact", "Idle_Sword", "Wave"]:
+		for clip in ["Idle", "Walk", "Idle_Neutral", "Interact", "Idle_Sword", "Sword_Slash", "Wave"]:
 			if anim == null or not anim.has_animation(clip):
 				failures.append("%s missing clip %s" % [role, clip])
+		if anim and anim.has_animation("Sword_Slash") and anim.get_animation("Sword_Slash").loop_mode != Animation.LOOP_NONE:
+			failures.append("%s Sword_Slash loops (attacks must end)" % role)
+		if anim and anim.has_animation("Idle_Sword") and anim.get_animation("Idle_Sword").loop_mode == Animation.LOOP_NONE:
+			failures.append("%s Idle_Sword does not loop" % role)
 		var lute := _find(actor, "Weapon_Lute") as Node3D
 		if lute and lute.visible:
 			failures.append("%s lute visible" % role)

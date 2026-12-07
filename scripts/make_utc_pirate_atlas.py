@@ -23,15 +23,21 @@ SWAP = {
 TOLERANCE = 5  # per channel, 0..255
 
 
+def _close(pixel, colour) -> bool:
+    """True when an RGB pixel is within TOLERANCE of a palette colour."""
+    return all(abs(channel - want) <= TOLERANCE for channel, want in zip(pixel, colour))
+
+
 def recolour(image: Image.Image) -> Image.Image:
+    """Returns an RGBA copy with each SWAP source colour replaced."""
     out = image.convert("RGBA")
     pixels = out.load()
-    for y in range(out.height):
-        for x in range(out.width):
-            r, g, b, a = pixels[x, y]
+    for row in range(out.height):
+        for col in range(out.width):
+            red, green, blue, alpha = pixels[col, row]
             for src, dst in SWAP.items():
-                if abs(r - src[0]) <= TOLERANCE and abs(g - src[1]) <= TOLERANCE and abs(b - src[2]) <= TOLERANCE:
-                    pixels[x, y] = (*dst, a)
+                if _close((red, green, blue), src):
+                    pixels[col, row] = (*dst, alpha)
                     break
     return out
 

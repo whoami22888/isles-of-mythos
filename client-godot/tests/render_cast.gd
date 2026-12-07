@@ -1,6 +1,8 @@
 extends SceneTree
 ## Real-render lineup of the pirate cast on the survival beach (not a CI gate).
-## IOM_CAST_SHOT=/absolute/path.png  IOM_CAST_CLIP=Idle|Walk|Sword|Wave
+## IOM_CAST_SHOT=/absolute/path.png  IOM_CAST_CLIP=Idle|Walk|Sword_Slash|Wave
+## IOM_CAST_SEQ=<count>:<every> also saves path_0..n.png (motion evidence;
+## run with --fixed-fps 24 so each frame is 1/24 s of animation).
 func _init() -> void:
 	call_deferred("run")
 
@@ -45,9 +47,17 @@ func run() -> void:
 	shot.look_at(centre + Vector3(0, scene.bay.terrain_height_at(centre.x, centre.z) - centre.y + 0.85, 0))
 	shot.make_current()
 	scene.player.visible = false
-	for _i in 30:
+	for _i in (2 if not OS.get_environment("IOM_CAST_SEQ").is_empty() else 30):
 		await process_frame
 		await RenderingServer.frame_post_draw
+	var seq := OS.get_environment("IOM_CAST_SEQ")
+	if not seq.is_empty():
+		var parts := seq.split(":")
+		for k in int(parts[0]):
+			for _f in int(parts[1]):
+				await process_frame
+				await RenderingServer.frame_post_draw
+			root.get_viewport().get_texture().get_image().save_png(output.trim_suffix(".png") + "_%04d.png" % k)
 	var image := root.get_viewport().get_texture().get_image()
 	image.save_png(output)
 	print("CAST_CAPTURE ", output)

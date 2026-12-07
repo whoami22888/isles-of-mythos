@@ -25,6 +25,9 @@ const ALIASES := {
 	"Sword_Slash": "Sword", "Roll": "Duck", "Gun_Shoot": "Punch",
 }
 const LOOPED := ["Idle", "Walk", "Run", "Punch", "Sword"]
+## Aliases that are one-shot actions: they get their own non-looping copy so
+## an attack ends (and callers waiting on is_playing() return to idle).
+const ONE_SHOT := ["Sword_Slash", "Gun_Shoot", "Roll"]
 ## UTC palette: the kit atlas with red coats/bandanas -> navy, brown cloth ->
 ## slate, gold -> brass and the officer's red beard -> grey (so the Commodore
 ## is not mistaken for Silas). Baked offline by scripts/make_utc_pirate_atlas.py.
@@ -81,7 +84,11 @@ static func _add_aliases(anim: AnimationPlayer) -> void:
 	for alias in ALIASES:
 		var source: String = ALIASES[alias]
 		if not lib.has_animation(alias) and lib.has_animation(source):
-			lib.add_animation(alias, lib.get_animation(source))
+			var clip := lib.get_animation(source)
+			if alias in ONE_SHOT:
+				clip = clip.duplicate() as Animation
+				clip.loop_mode = Animation.LOOP_NONE
+			lib.add_animation(alias, clip)
 
 static func _apply_utc(root: Node) -> void:
 	if _utc_texture == null:
