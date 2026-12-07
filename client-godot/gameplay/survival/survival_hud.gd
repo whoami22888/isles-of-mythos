@@ -39,6 +39,8 @@ var _action_index := -2
 var _toast: Label
 var _prompt_label: Label
 var _toast_tween: Tween
+var _subtitle: Label
+var _subtitle_tween: Tween
 var _font: Font
 
 func _ready() -> void:
@@ -128,6 +130,19 @@ func _ready() -> void:
 	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_toast.modulate.a = 0.0
 	add_child(_toast)
+	# Story subtitles: bottom-centre band between the stick and the buttons,
+	# input-transparent so they never block touch.
+	_subtitle = Label.new()
+	_subtitle.name = "Subtitle"
+	_subtitle.add_theme_font_size_override("font_size", 24)
+	_subtitle.add_theme_color_override("font_color", Color("#fff6e2"))
+	_subtitle.add_theme_color_override("font_outline_color", Color(0.05, 0.03, 0.02, 0.92))
+	_subtitle.add_theme_constant_override("outline_size", 7)
+	_subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_subtitle.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	_subtitle.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_subtitle.modulate.a = 0.0
+	add_child(_subtitle)
 
 func _process(_delta: float) -> void:
 	var view := get_viewport_rect().size
@@ -136,6 +151,8 @@ func _process(_delta: float) -> void:
 	_prompt_label.text = prompt
 	_toast.size = Vector2(view.x, 40)
 	_toast.position = Vector2(0, view.y * 0.2)
+	_subtitle.size = Vector2(view.x * 0.5, 96)
+	_subtitle.position = Vector2(view.x * 0.25, view.y - 128)
 	queue_redraw()
 
 ## Stick + keyboard share the move_* actions.
@@ -172,6 +189,19 @@ func toast(text: String) -> void:
 	_toast_tween = create_tween()
 	_toast_tween.tween_interval(1.6)
 	_toast_tween.tween_property(_toast, "modulate:a", 0.0, 0.5)
+
+## Story line (max ~3 short lines) shown for `seconds`, then faded.
+func subtitle(text: String, seconds := 4.0) -> void:
+	_subtitle.text = text
+	if _subtitle_tween:
+		_subtitle_tween.kill()
+	_subtitle.modulate.a = 1.0
+	_subtitle_tween = create_tween()
+	_subtitle_tween.tween_interval(seconds)
+	_subtitle_tween.tween_property(_subtitle, "modulate:a", 0.0, 0.6)
+
+func subtitle_text() -> String:
+	return _subtitle.text if _subtitle and _subtitle.modulate.a > 0.01 else ""
 
 func _action_center() -> Vector2:
 	var view := get_viewport_rect().size

@@ -87,3 +87,23 @@ Rocks and ore reuse the already-admitted Poly Haven `coast_rocks_05` bounded LOD
 ## Intro (opening battle) usage
 
 `gameplay/opening_battle.gd` now uses the UMC humans above for the captain, crew, navy and boarders (Walk/Interact/Idle_Sword/Run/Sword_Slash/Roll), the Quaternius `Prop_Cannon` / `Prop_Barrel` on deck, six `Enemy_Tentacle` instances (dark material override) for the Leviathan, and the Grab3D palm on the island. The procedural serpent mesh, volcano cone and waterfall sheet were removed. The Kenney Animated Characters files under `assets/opening/kenney/` are no longer referenced by the opening; they are left in place.
+
+## Quaternius Ultimate Monsters (CC0-1.0) — `quaternius_monsters/`
+
+- Author: Quaternius (https://quaternius.com/packs/ultimatemonsters.html), from the author's public Google Drive folder linked on that page. Licence: `quaternius_monsters/License.txt` (CC0 1.0).
+- `Blob_Fish.glb` is the pack's `Blob/glTF/Fish.gltf`, packed to a single GLB with `@gltf-transform/cli` 4.5.1 (`copy`); geometry, rig, animations (Idle, Walk, Bite_Front, HitRecieve, Jump, Yes, Dance, Death, No) and texture unchanged. Used as **Tide-Puck**, the first companion.
+
+| File | SHA-256 |
+|---|---|
+| `quaternius_monsters/Blob_Fish.glb` | `450fca92fa0aceb9e2ac684261df2bed37ffe676d68300f418005eae81afc78b` |
+| `quaternius_monsters/License.txt` | `de990ef6fc68cffd7fd1ae342c4d0c823b541b8848d8f76bca5d3339f4de6f6e` |
+
+## Companion audio (CC0-1.0) — `audio/companion_*.ogg`
+
+Byte-identical copies of files already admitted on `feat/opening-sequence` (`assets/ashore/audio/`), with the same provenance:
+
+| File | SHA-256 | Source |
+|---|---|---|
+| `audio/companion_bark.ogg` | `b6b7797f714e50b15178b7e7a8805ca651d7dd052fff1bc764a3a5f14a20dc15` | pauliuw, "Dog sounds" (OpenGameArt), `Dog Bark.wav`, CC0-1.0, Vorbis re-encode |
+| `audio/companion_crunch.ogg` | `a9d01831fab133074ea09718de803c717f47be0fa18630a0d4fe082ba0a5fcf8` | StarNinjas, "7 eating crunches" (OpenGameArt), `crunch.1.ogg`, CC0-1.0 |
+

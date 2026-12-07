@@ -15,6 +15,8 @@ Isles of Mythos ships only free / open-source third-party content. Per-file hash
 | Pirate Kit 2.1, Animated Characters 1 | Kenney | CC0-1.0 | Opening battle props (see opening PROVENANCE) |
 | Ultimate Modular Men | Quaternius | CC0-1.0 | Player body, intro crew (rigged + animated) |
 | Pirate Kit (Nov 2023) | Quaternius | CC0-1.0 | Intro ship / tentacle / props |
+| Ultimate Monsters | Quaternius | CC0-1.0 | Tide-Puck companion (Blob Fish, rigged + animated) |
+| Dog sounds / 7 eating crunches | pauliuw / StarNinjas (OpenGameArt) | CC0-1.0 | Tide-Puck bark and feeding SFX |
 | Palm Tree (light) | Grab3D | CC0-1.0 | Harvestable palms |
 | fern_02, coast_rocks_05, coastal_cliff_01, island trees, dutch_ship_medium and textures | Poly Haven | CC0-1.0 | Island scenery, fibre bushes, rocks, ships |
 | @gltf-transform/cli 4.5.1 (build tool only, not shipped) | Don McCurdy | MIT | glTF → GLB packing |
