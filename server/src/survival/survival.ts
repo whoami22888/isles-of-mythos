@@ -78,11 +78,11 @@ export class Survival {
       await this.lock(tx, userId);
       const done = await this.doneSteps(tx, userId);
       if (done.has(stepId)) return { stepId, replayed: true, passXp: 0 };
-      await this.requireAfter(done, rule.after);
+      this.requireAfter(done, rule.after);
       if (stepId === "crystal" && !(await this.choice(tx, userId))) throw new StoreError("CHOICE_REQUIRED", 409);
       if (stepId === "privateer") {
         const reef = await tx.query<{ completed_at: Date }>("SELECT completed_at FROM survival_chapter_steps WHERE user_id=$1 AND step_id='reef'", [userId]);
-        const seconds = (now.getTime() - reef.rows[0]!.completed_at.getTime()) / 1000;
+        const seconds = (now.getTime() - reef.rows[0].completed_at.getTime()) / 1000;
         if (seconds < MIN_BATTLE_SECONDS) throw new StoreError("BATTLE_TOO_SHORT", 409);
       }
       if (stepId === "feed") {
@@ -117,7 +117,7 @@ export class Survival {
       await this.lock(tx, userId);
       const done = await this.doneSteps(tx, userId);
       if (done.has("deliver")) throw new StoreError("ALREADY_DELIVERED", 409);
-      await this.requireAfter(done, CHAPTER_STEPS.deliver!.after);
+      this.requireAfter(done, CHAPTER_STEPS.deliver.after);
       const cost = raftCost(await this.choice(tx, userId));
       const inventory = await this.spend(tx, userId, cost, "survival.raft");
       const passXp = await this.record(tx, userId, "deliver", now);
@@ -155,7 +155,7 @@ export class Survival {
     return new Set(r.rows.map((x) => x.step_id));
   }
 
-  private async requireAfter(done: Set<string>, after: string[]): Promise<void> {
+  private requireAfter(done: Set<string>, after: string[]): void {
     const missing = after.filter((s) => !done.has(s));
     if (missing.length > 0) throw new StoreError("STEP_OUT_OF_ORDER", 409);
   }

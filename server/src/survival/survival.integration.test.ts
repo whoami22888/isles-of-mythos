@@ -6,6 +6,16 @@ import { PlayerStore } from "../player.js";
 import { Storefront } from "../storefront/store.js";
 import { CAMP_RECIPES, FIBRE, HAUL, MIN_BATTLE_SECONDS, STONE, Survival, VICTORY_REWARD, WOOD } from "./survival.js";
 
+interface RouteBody {
+  error?: string;
+  steps?: string[];
+  companion?: { bonded: boolean };
+  raftCost?: Record<string, number>;
+  camp?: { structureId: string }[];
+  cost?: Record<string, number>;
+  [key: string]: unknown;
+}
+
 async function setup() {
   const db = createDbPool();
   const app = await buildApp({ db });
@@ -18,12 +28,12 @@ async function setup() {
   const headers = { authorization: `Bearer ${body.accessToken}` };
   const call = async (method: "GET" | "POST", url: string, payload?: object) => {
     const r = await app.inject({ method, url, headers, ...(payload ? { payload } : {}) });
-    return { status: r.statusCode, body: JSON.parse(r.body || "{}") };
+    return { status: r.statusCode, body: JSON.parse(r.body || "{}") as RouteBody };
   };
   const give = async (items: Record<string, number>) => {
     await db.query("UPDATE player_profiles SET inventory = inventory || $2::jsonb WHERE user_id=$1", [userId, JSON.stringify(items)]);
   };
-  const inventory = async () => (await db.query<{ inventory: Record<string, number> }>("SELECT inventory FROM player_profiles WHERE user_id=$1", [userId])).rows[0]!.inventory;
+  const inventory = async () => (await db.query<{ inventory: Record<string, number> }>("SELECT inventory FROM player_profiles WHERE user_id=$1", [userId])).rows[0].inventory;
   const survival = new Survival(db, new Storefront(db));
   const close = async () => { await app.close(); await db.end(); };
   return { db, app, userId, call, give, inventory, survival, close };
@@ -43,7 +53,7 @@ describe("live survival progress", () => {
       expect((await t.call("POST", "/survival/chapter/step", { stepId: "crystal" })).status).toBe(200);
       const progress = (await t.call("GET", "/survival/progress")).body;
       expect(progress.steps).toEqual(["wreck", "feed", "crystal"]);
-      expect(progress.companion.bonded).toBe(true);
+      expect(progress.companion?.bonded).toBe(true);
       expect(progress.raftCost).toEqual({ [WOOD]: 10, [FIBRE]: 4 });
     } finally { await t.close(); }
   });
@@ -58,11 +68,11 @@ describe("live survival progress", () => {
       expect((await t.call("POST", "/survival/camp/build", { structureId: "campfire", x: 0, z: 0 }))).toMatchObject({ status: 409, body: { error: "ALREADY_BUILT" } });
       expect((await t.call("POST", "/survival/camp/build", { structureId: "lean_to", x: -1.4, z: 4.4, yaw: 0.3 })).status).toBe(200);
       const inv = await t.inventory();
-      expect(inv[WOOD]).toBe(10 - CAMP_RECIPES.campfire![WOOD]! - CAMP_RECIPES.lean_to![WOOD]!);
+      expect(inv[WOOD]).toBe(10 - CAMP_RECIPES.campfire[WOOD] - CAMP_RECIPES.lean_to[WOOD]);
       expect(inv[STONE]).toBe(0);
       expect(inv[FIBRE]).toBe(0);
       const progress = (await t.call("GET", "/survival/progress")).body;
-      expect(progress.camp.map((c: { structureId: string }) => c.structureId)).toEqual(["campfire", "lean_to"]);
+      expect(progress.camp?.map((c: { structureId: string }) => c.structureId)).toEqual(["campfire", "lean_to"]);
       expect(progress.steps).toEqual(expect.arrayContaining(["campfire", "lean_to"]));
       expect((await t.call("POST", "/survival/camp/build", { structureId: "palace", x: 0, z: 0 })).status).toBe(400);
     } finally { await t.close(); }
@@ -105,13 +115,13 @@ describe("live survival progress", () => {
       await t.survival.completeStep(t.userId, "launch", at(10));
       await t.survival.completeStep(t.userId, "reef", at(20));
       await expect(t.survival.completeStep(t.userId, "privateer", at(20 + MIN_BATTLE_SECONDS - 5))).rejects.toThrow("BATTLE_TOO_SHORT");
-      const goldBefore = BigInt((await t.db.query<{ gold: string }>("SELECT gold FROM player_profiles WHERE user_id=$1", [t.userId])).rows[0]!.gold);
+      const goldBefore = BigInt((await t.db.query<{ gold: string }>("SELECT gold FROM player_profiles WHERE user_id=$1", [t.userId])).rows[0].gold);
       const win = await t.survival.completeStep(t.userId, "privateer", at(20 + MIN_BATTLE_SECONDS + 40));
       expect(win).toMatchObject({ replayed: false, reward: VICTORY_REWARD });
       expect(win.passXp).toBeGreaterThanOrEqual(30 + 120);
       const again = await t.survival.completeStep(t.userId, "privateer", at(200));
       expect(again).toMatchObject({ replayed: true, passXp: 0 });
-      const goldAfter = BigInt((await t.db.query<{ gold: string }>("SELECT gold FROM player_profiles WHERE user_id=$1", [t.userId])).rows[0]!.gold);
+      const goldAfter = BigInt((await t.db.query<{ gold: string }>("SELECT gold FROM player_profiles WHERE user_id=$1", [t.userId])).rows[0].gold);
       expect(goldAfter - goldBefore).toBe(BigInt(VICTORY_REWARD.gold!));
       expect((await t.app.inject({ method: "GET", url: "/survival/progress" })).statusCode).toBe(401);
     } finally { await t.close(); }
