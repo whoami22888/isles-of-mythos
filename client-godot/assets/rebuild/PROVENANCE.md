@@ -131,3 +131,15 @@ Byte-identical copies of files already admitted on `feat/opening-sequence` (`ass
 - Silas: `quaternius_umc/Farmer.glb` (CC0, already listed above), clips Idle_Neutral / Wave / Interact.
 - UTC privateer: `quaternius_pirate/Ship_Large.glb` (CC0, already listed) with darkened materials.
 - Fo's IOM-HQ-003 suggestions checked on 7 Dec 2026: quaternius.com pages for Universal Base Characters, Universal Animation Library and Cute Animated Monsters each state "Free to use in personal, educational and commercial projects. (CC0 License)" and link CC0 1.0. They are not downloaded yet (itch.io / Drive distribution); nothing from them is in the build. Kenney Pirate Kit page refused the box fetch (HTTP 403), so it is unverified and unused.
+
+## Poly Haven ground textures (CC0-1.0) — `polyhaven_ground/`
+Downloaded 7 Dec 2026 from the Poly Haven API (`https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/<id>/...`). Poly Haven publishes every asset under CC0 1.0. Author per the API: Rob Tuytel for aerial_grass_rock; the three used here are Poly Haven library textures (licence CC0, no attribution required).
+| File | SHA-256 |
+|---|---|
+| `coast_sand_01_diff_1k.jpg` | `58af2e40100f7f405703a86d593af64379f822c4786850def23ecfc921450d54` |
+| `coast_sand_01_nor_gl_1k.jpg` | `fe4d045aec99e71e80f682fcf0ad958d2dff1fe614b73178b304d1bac047b54a` |
+| `sparse_grass_diff_1k.jpg` | `ae94f2b34597b9108eefd88217f55eccaec6d6b382e858a478ee92df90e66617` |
+| `sparse_grass_nor_gl_1k.jpg` | `1c840a24807346ddaaf94a5057aee4078fcec3a4cd84bfe45da7d3b480ef460b` |
+| `rocky_terrain_02_diff_1k.jpg` | `d570c10b1d5302f4fde9e0e94f4cbab0d5e112fc3fe2b3b91c38a98bd3ddaf4b` |
+| `rocky_terrain_02_nor_gl_1k.jpg` | `f4f9d9671c660f4e509e96d5da3091887dfd557e1353e313fa2d1dc789499ffd` |
+Used by `shaders/isles/isles_terrain.gdshader` for luminance detail and normals only (palette tint comes from the art direction). Noise for water, foam and clouds is generated at runtime (FastNoiseLite); there are no extra files.

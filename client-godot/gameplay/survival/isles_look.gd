@@ -21,7 +21,6 @@ var _terrain_mat: ShaderMaterial
 var _water_mat: ShaderMaterial
 var _grass: MultiMeshInstance3D
 var _grass_mat: ShaderMaterial
-var _outline_mat: ShaderMaterial
 var _outlined: Array = []
 
 func apply(target_bay: Node3D, quality: int) -> void:
@@ -228,12 +227,18 @@ func grass_count() -> int:
 
 ## Ink outline on every mesh under root (characters, creatures, hero props).
 func outline(root: Node, width := 0.018) -> void:
-	if _outline_mat == null:
-		_outline_mat = ShaderMaterial.new()
-		_outline_mat.shader = OUTLINE_SHADER
-	var mat := _outline_mat
+	add_outline(root, width)
+	_outlined.append(root)
+
+static var _shared_outline: ShaderMaterial
+
+static func add_outline(root: Node, width := 0.018) -> void:
+	if _shared_outline == null:
+		_shared_outline = ShaderMaterial.new()
+		_shared_outline.shader = OUTLINE_SHADER
+	var mat := _shared_outline
 	if not is_equal_approx(width, 0.018):
-		mat = _outline_mat.duplicate() as ShaderMaterial
+		mat = _shared_outline.duplicate() as ShaderMaterial
 		mat.set_shader_parameter("width", width)
 	for node in root.find_children("*", "MeshInstance3D", true, false):
 		var mi := node as MeshInstance3D
@@ -246,4 +251,3 @@ func outline(root: Node, width := 0.018) -> void:
 			var copy := m.duplicate() as Material
 			copy.next_pass = mat
 			mi.set_surface_override_material(i, copy)
-	_outlined.append(root)
