@@ -1,0 +1,6 @@
+{
+ "_comment": "AdMob config stub. Shane: fill these from the AdMob console, then install the AdMob Godot plugin (see docs/design/monetisation.md). Until then rewarded ads only work in the test store.",
+ "android_app_id": "",
+ "rewarded_unit_ids": { "boost.haul": "", "boost.pass_xp": "" },
+ "ssv_callback_url": "https://<server-host>/ads/admob-ssv"
+}

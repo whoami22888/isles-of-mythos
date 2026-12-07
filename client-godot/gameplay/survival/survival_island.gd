@@ -49,6 +49,8 @@ var _endpoint := ""
 var _token := ""
 var _refresh := ""
 var _client: Node
+var store: IslesStore
+var _store_panel: StorePanel
 var _move_clock := 0.0
 var _server_nodes: Dictionary = {}
 var _chunk := Vector2i(999999, 999999)
@@ -125,7 +127,17 @@ func _ready() -> void:
 		if root:
 			look.outline(root)
 	hud.top_buttons.append({"id": "quality", "label": "GFX " + IslesQuality.label(quality)})
+	hud.top_buttons.append({"id": "pass", "label": "PASS"})
+	hud.top_buttons.append({"id": "shop", "label": "SHOP"})
 	hud.top_button_pressed.connect(_on_top_button)
+	store = IslesStore.new()
+	store.name = "IslesStore"
+	add_child(store)
+	store.changed.connect(_on_store_changed)
+	store.notice.connect(func(text: String) -> void:
+		if not is_instance_valid(_store_panel):
+			hud.toast(text))
+	_on_store_changed()
 	harvest.interactables.append(silas_camp)
 	objectives = ObjectiveTracker.new()
 	objectives.name = "Objectives"
@@ -135,6 +147,7 @@ func _ready() -> void:
 	objectives.silas = silas_camp
 	add_child(objectives)
 	objectives.completed.connect(func(id: String) -> void:
+		store.add_pass_xp("chapter:" + id, int(store.catalog.get("pass", {}).get("xp", {}).get("chapterStep", 30)))
 		if id == "lean_to":
 			silas_camp.reveal())
 	_refresh_obstacles()
@@ -143,8 +156,31 @@ func _ready() -> void:
 	hud.subtitle("The Leviathan took the Mythos Wake.\nBut the sea hasn't claimed me yet.", 5.0)
 	harvest.node_depleted.connect(_on_first_harvest)
 
+func _on_store_changed() -> void:
+	IslesStore.apply_cosmetic(player.body, "outfit", store.tint_for("outfit"))
+	if companion:
+		IslesStore.apply_cosmetic(companion._model, "companion_skin", store.tint_for("companion_skin"))
+	for b in hud.top_buttons:
+		if b["id"] == "pass":
+			b["badge"] = store.claimable_count() > 0
+	hud.queue_redraw()
+
+func open_store(tab := "shop") -> StorePanel:
+	if is_instance_valid(_store_panel):
+		_store_panel.show_tab(tab)
+		return _store_panel
+	_store_panel = StorePanel.new()
+	_store_panel.store = store
+	_store_panel.tab = tab
+	hud.overlay_open = true
+	_store_panel.tree_exiting.connect(func() -> void: hud.overlay_open = false)
+	hud.add_child(_store_panel)
+	return _store_panel
+
 func _on_top_button(id: String) -> void:
 	match id:
+		"shop", "pass":
+			open_store(id)
 		"quality":
 			quality = IslesQuality.Level.LOW if quality == IslesQuality.Level.HIGH else IslesQuality.Level.HIGH
 			IslesQuality.save_level(quality)
@@ -305,6 +341,7 @@ func _build_wreck_and_companion() -> void:
 	companion.player = player
 	companion.hud = hud
 	companion.harvest = harvest
+	companion.haul_multiplier = func() -> int: return 2 if store.boost_active("haul_double") else 1
 	companion.height_at = player.height_at
 	harvest.companion = companion
 	var planks: Array[Node3D] = []
@@ -411,6 +448,47 @@ func _start_session() -> void:
 		node.remove_from_group("harvest_node")
 	_client.configure(_endpoint, _token)
 	_client.connect_to_server()
+	var base := IslesStore.http_base(_endpoint)
+	if not base.is_empty() and _client.has_method("_is_safe_authenticated_url") and _client.call("_is_safe_authenticated_url", _endpoint):
+		store.configure_live(base, _token)
+		store.token_refresher = _refresh_access
+
+## Single-flight access-token renewal for the HTTP clients (POST /auth/refresh;
+## the refresh token rotates). Callbacks get (ok, access_token).
+var _refresh_waiters: Array[Callable] = []
+var _refresh_http: HTTPRequest
+
+func _refresh_access(done: Callable) -> void:
+	_refresh_waiters.append(done)
+	if _refresh_waiters.size() > 1:
+		return
+	var base := IslesStore.http_base(_endpoint)
+	if base.is_empty() or _refresh.is_empty():
+		_finish_refresh(false)
+		return
+	if _refresh_http == null:
+		_refresh_http = HTTPRequest.new()
+		_refresh_http.timeout = 15.0
+		_refresh_http.max_redirects = 0
+		add_child(_refresh_http)
+		_refresh_http.request_completed.connect(func(result: int, code: int, _h: PackedStringArray, raw: PackedByteArray) -> void:
+			var decoded = JSON.parse_string(raw.get_string_from_utf8())
+			var ok := result == HTTPRequest.RESULT_SUCCESS and code >= 200 and code < 300 and decoded is Dictionary \
+				and decoded.get("accessToken") is String and decoded.get("refreshToken") is String \
+				and not str(decoded["accessToken"]).is_empty() and not str(decoded["refreshToken"]).is_empty()
+			if ok:
+				_token = decoded["accessToken"]
+				_refresh = decoded["refreshToken"]
+			_finish_refresh(ok))
+	var err := _refresh_http.request(base + "/auth/refresh", PackedStringArray(["Content-Type: application/json", "Accept: application/json"]), HTTPClient.METHOD_POST, JSON.stringify({"refreshToken": _refresh}))
+	if err != OK:
+		_finish_refresh(false)
+
+func _finish_refresh(ok: bool) -> void:
+	var waiters := _refresh_waiters.duplicate()
+	_refresh_waiters.clear()
+	for w in waiters:
+		w.call(ok, _token)
 
 func _on_player_state(state: Dictionary) -> void:
 	harvest.apply_server_inventory(state.get("inventory"))
@@ -578,7 +656,39 @@ func capture_pose(pose: String) -> void:
 				harvest.auto_work = false
 				_wreck_hint_done = true
 				hud.subtitle("Tide-Puck chews through a palm and hauls the wood back.", 6.0)
+		"ui_shop", "ui_pass", "ui_boosts", "cosmetics":
+			_seed_capture_store(pose)
+			if pose == "cosmetics":
+				_wreck_hint_done = true
+				harvest.auto_work = false
+				_place(Vector3(1.2, 0, 1.6), PI * 1.2, -0.16, false)
+				var fwd := Vector3(sin(player.yaw), 0, cos(player.yaw))
+				companion.global_position = _height_local(Vector3(1.2, 0, 1.6) - fwd * 1.6 + Vector3(fwd.z, 0, -fwd.x) * 1.0)
+				companion.debug_set_state(TidePuck.State.FOLLOW)
+				companion.look_at(player.global_position, Vector3.UP, true)
+				canopy.settle()
+				return
+			_place(Vector3(1.0, 0, 0.6), PI * 1.4, -0.2, false)
+			open_store(pose.trim_prefix("ui_"))
 	canopy.settle()
+
+## Demo wallet for UI captures (kept out of the player's own save).
+func _seed_capture_store(pose: String) -> void:
+	store.save_path = "user://capture_store.cfg"
+	store.pearls = 650
+	store.owned["sail.crimson"] = true
+	store.owned["outfit.corsair"] = true
+	store.owned["skin.tidepuck.coral"] = true
+	store.equipped["outfit"] = "outfit.corsair"
+	store.equipped["companion_skin"] = "skin.tidepuck.coral"
+	store.equipped["sail"] = "sail.crimson"
+	store.pass_xp = 430
+	store.claimed["1:free"] = true
+	store.claimed["2:free"] = true
+	if pose == "ui_boosts":
+		store.boosts["haul_double"] = Time.get_unix_time_from_system() + 14 * 60
+		store.ads_today = 1
+	store.changed.emit()
 
 func _place_facing(local: Vector3, target: Vector3, pitch: float, first_person: bool) -> void:
 	var from := _height_local(local)
