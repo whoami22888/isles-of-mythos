@@ -723,15 +723,25 @@ func _start_survival_live(base: String) -> void:
 	survival_live.delivered.connect(silas_camp.complete_delivery)
 	survival_live.hauled.connect(func(quantity: int) -> void:
 		hud.toast("Tide-Puck hauled %d wood" % quantity))
+	survival_live.rewarded.connect(store.refresh)
 	survival_live.failed.connect(func(code: String) -> void:
 		if code == "INSUFFICIENT_INVENTORY":
 			hud.toast("Not enough supplies yet")
-		elif code not in ["STEP_OUT_OF_ORDER", "ALREADY_BUILT"]:
+		elif code not in ["STEP_OUT_OF_ORDER", "ALREADY_BUILT", "HAUL_COOLDOWN", "NOT_BONDED"]:
 			hud.toast("Server: " + code))
 	survival_live.progress_loaded.connect(_apply_live_progress)
 	survival_live.configure(base, _token)
 
 func _apply_live_progress(progress: Dictionary) -> void:
+	# Authoritative choice and raft price before any delivery is offered.
+	var choice: Variant = progress.get("choice")
+	if choice is String and crystal:
+		crystal.restore(choice)
+	var cost: Variant = progress.get("raftCost")
+	if cost is Dictionary:
+		for key in cost:
+			var item := str(key).trim_prefix("resource.")
+			silas_camp.raft_cost["fibre" if item == "herb" else item] = int(cost[key])
 	for entry in progress.get("camp", []):
 		var id := str(entry.get("structureId", ""))
 		if not camp.placed.has(id):
@@ -749,6 +759,7 @@ func _apply_live_progress(progress: Dictionary) -> void:
 		silas_camp._spawn_privateer()
 	if "privateer" in steps:
 		chapter3 = 3
+		silas_camp.sailed = true
 	elif "reef" in steps:
 		chapter3 = maxi(chapter3, 1)
 

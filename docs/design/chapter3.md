@@ -27,3 +27,11 @@ The meaningful choice that changes Silas's trust is the crystal choice after the
   - Kenney cannon-ball and flag (CC0).
   - The repo's broadside smoke/splinter FX, wake foam and bow spray.
 - The island pauses while at sea, and the HUD switches to helm mode (stick, goal, hull bars, gun buttons).
+
+## Live sessions: victory rewards (decision)
+
+The sea battle is simulated on the client, so the server cannot prove a win; it can only check order
+(reef before privateer) and a minimum battle time. To keep the server authoritative, a live
+`privateer` milestone pays only its normal step pass XP. The 300 gold + 30 pearls + 120 XP victory
+bonus is offline-only (paid once, persisted) until the battle is simulated or validated on the server
+(`LIVE_VICTORY_REWARD_ENABLED` in `server/src/survival/survival.ts`).

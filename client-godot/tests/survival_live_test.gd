@@ -15,33 +15,51 @@ func _initialize() -> void:
 	if hud.count("wood") != 7 or hud.count("stone") != 1 or hud.count("fibre") != 3:
 		failures.append("server inventory maps to the HUD (wood %d stone %d fibre %d)" % [hud.count("wood"), hud.count("stone"), hud.count("fibre")])
 	var log: Array = []
+	var flaky := {"count": 0}
 	scene.live_request_sender = func(method: int, path: String, body: Variant, done: Callable) -> void:
 		log.append(path)
 		match path:
 			"/survival/progress":
-				done.call(200, {"steps": ["wreck", "feed"], "camp": [{"structureId": "campfire", "x": -0.4, "z": 2.6, "yaw": 0.0}], "companion": {"bonded": true}})
+				done.call(200, {"steps": ["wreck", "feed", "privateer"], "camp": [{"structureId": "campfire", "x": -0.4, "z": 2.6, "yaw": 0.0}], "companion": {"bonded": true}, "choice": "keep", "raftCost": {"resource.wood": 10, "resource.herb": 4}})
+			"/survival/chapter/step":
+				if body is Dictionary and body.get("stepId") == "launch" and flaky["count"] < 2:
+					flaky["count"] += 1
+					done.call(503, {})
+				else:
+					done.call(200, {"passXp": 30})
+			"/survival/companion/haul":
+				done.call(409, {"error": "HAUL_COOLDOWN"})
 			_:
 				done.call(200, {"ok": true})
 	scene.camp.live = true
 	scene.silas_camp.live = true
 	scene._start_survival_live("http://127.0.0.1:1")
-	await process_frame
+	scene.survival_live.retry_base_seconds = 0.05
+	await _idle(scene)
 	if not scene.camp.placed.has("campfire"):
 		failures.append("progress restores the campfire")
 	if scene.companion.state == TidePuck.State.TRAPPED:
 		failures.append("progress restores the bond")
+	if scene.crystal.value != "keep" or int(scene.silas_camp.raft_cost.get("wood", 0)) != 10 or int(scene.silas_camp.raft_cost.get("fibre", 0)) != 4:
+		failures.append("progress restores the server choice and raft price (%s, %s)" % [scene.crystal.value, scene.silas_camp.raft_cost])
+	if not scene.silas_camp.sailed:
+		failures.append("a completed battle is not offered again")
 	# BUILD: the server spends; the HUD counts are not touched locally.
 	hud.set_count("wood", 6)
 	hud.set_count("fibre", 2)
+	await _idle(scene)
 	scene.camp.try_build()
-	await process_frame
+	await _idle(scene)
 	if not "/survival/camp/build" in log or not scene.camp.placed.has("lean_to"):
 		failures.append("BUILD goes to the server and places on success (%s)" % [log])
 	if hud.count("wood") != 6:
 		failures.append("live build does not spend locally")
-	# Crystal milestone after the choice.
+	# Crystal milestone after the choice (re-sent here for the ordering check).
+	await _idle(scene)
+	scene.survival_live.steps.erase("crystal")
 	log.clear()
 	scene.survival_live.complete_step("crystal", "keep")
+	await _idle(scene)
 	if log != ["/story/choice", "/survival/chapter/step"]:
 		failures.append("choice is sent before the crystal step (%s)" % [log])
 	# GIVE: server-paid raft.
@@ -50,18 +68,54 @@ func _initialize() -> void:
 	silas._set_stage(SilasCamp.Stage.TALKED)
 	hud.set_count("wood", 10)
 	hud.set_count("fibre", 4)
+	await _idle(scene)
 	log.clear()
 	silas.interact()
-	await process_frame
-	if log != ["/survival/raft/deliver"] or silas.stage != SilasCamp.Stage.DELIVERED:
+	await _idle(scene)
+	if log.is_empty() or log[0] != "/survival/raft/deliver" or silas.stage != SilasCamp.Stage.DELIVERED:
 		failures.append("GIVE is paid on the server (log %s, stage %d)" % [log, silas.stage])
 	if hud.count("wood") != 10:
 		failures.append("live raft does not spend locally")
-	# Haul (server-timed).
+	# Haul (server-timed); a refusal is reported, not swallowed.
+	await _idle(scene)
 	log.clear()
+	var codes: Array = []
+	scene.survival_live.failed.connect(func(code: String) -> void: codes.append(code))
 	scene.survival_live.haul()
-	if log != ["/survival/companion/haul"]:
-		failures.append("haul request (%s)" % [log])
+	await _idle(scene)
+	if log != ["/survival/companion/haul"] or not "HAUL_COOLDOWN" in codes:
+		failures.append("haul request and refusal (%s, %s)" % [log, codes])
+	# Transient failures retry in order before the dependent step.
+	var rewards := {"n": 0}
+	scene.survival_live.rewarded.connect(func() -> void: rewards["n"] += 1)
+	await _idle(scene)
+	var sent: Array = []
+	var real_sender: Callable = scene.survival_live.request_sender
+	scene.survival_live.request_sender = func(m: int, path: String, body: Variant, done: Callable) -> void:
+		if body is Dictionary and body.has("stepId"):
+			sent.append(body["stepId"])
+		real_sender.call(m, path, body, done)
+	flaky["count"] = 0
+	scene.survival_live.steps.erase("launch")
+	scene.survival_live.steps.erase("reef")
+	scene.survival_live.complete_step("launch")
+	scene.survival_live.complete_step("reef")
+	await _idle(scene)
+	if sent != ["launch", "launch", "launch", "reef"] or not scene.survival_live.steps.has("launch") or not scene.survival_live.steps.has("reef"):
+		failures.append("launch retried before reef (%s)" % [sent])
+	if rewards["n"] < 2:
+		failures.append("reward-bearing successes trigger a store refresh (%d)" % rewards["n"])
+	_finish(failures)
+
+func _idle(scene: Node) -> void:
+	for i in 120:
+		await process_frame
+		var live: SurvivalLive = scene.survival_live
+		if live == null or (not live._busy and live._queue.is_empty()):
+			return
+	await create_timer(0.05).timeout
+
+func _finish(failures: Array[String]) -> void:
 	if failures.is_empty():
 		print("SURVIVAL_LIVE_TEST PASS")
 		quit(0)

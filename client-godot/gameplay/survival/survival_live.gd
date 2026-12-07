@@ -10,6 +10,8 @@ signal built(structure_id: String, local: Vector3, yaw: float)
 signal delivered
 signal hauled(quantity: int)
 signal failed(code: String)
+## A reward-bearing request succeeded (pass XP / currency changed on the server).
+signal rewarded
 
 ## Steps the client reports; camp and raft steps come from their own routes.
 const CLIENT_STEPS := ["wreck", "feed", "crystal", "smoke", "talk", "launch", "reef", "privateer"]
@@ -23,6 +25,9 @@ var _base_url := ""
 var _token := ""
 var _haul_timer: Timer
 var bonded := false
+## Transient failures (no connection, 5xx) are retried in order, with backoff.
+const MAX_ATTEMPTS := 5
+var retry_base_seconds := 1.0
 
 func configure(base_url: String, token: String) -> void:
 	_base_url = base_url
@@ -58,6 +63,8 @@ func complete_step(step_id: String, crystal_choice := "") -> void:
 			steps.erase(step_id)
 			failed.emit(str(body.get("error", code)) if body is Dictionary else str(code))
 			return
+		if int(body.get("passXp", 0)) > 0 if body is Dictionary else false:
+			rewarded.emit()
 		if step_id == "feed":
 			bonded = true
 			_haul_timer.start())
@@ -66,6 +73,7 @@ func build(structure_id: String, local: Vector3, yaw: float) -> void:
 	_enqueue(HTTPClient.METHOD_POST, "/survival/camp/build", {"structureId": structure_id, "x": snappedf(local.x, 0.01), "z": snappedf(local.z, 0.01), "yaw": snappedf(wrapf(yaw, -PI, PI), 0.001)}, func(code: int, body: Variant) -> void:
 		if code == 200:
 			built.emit(structure_id, local, yaw)
+			rewarded.emit()
 		else:
 			failed.emit(str(body.get("error", code)) if body is Dictionary else str(code)))
 
@@ -74,6 +82,7 @@ func deliver_raft() -> void:
 		if code == 200:
 			steps["deliver"] = true
 			delivered.emit()
+			rewarded.emit()
 		else:
 			failed.emit(str(body.get("error", code)) if body is Dictionary else str(code)))
 
@@ -82,18 +91,29 @@ func haul() -> void:
 		return
 	_enqueue(HTTPClient.METHOD_POST, "/survival/companion/haul", {}, func(code: int, body: Variant) -> void:
 		if code == 200 and body is Dictionary:
-			hauled.emit(int(body.get("quantity", 0))))
+			hauled.emit(int(body.get("quantity", 0)))
+		else:
+			failed.emit(str(body.get("error", code)) if body is Dictionary else str(code)))
 
 func _enqueue(method: int, path: String, body: Variant, done: Callable) -> void:
-	_queue.append([method, path, body, done])
+	_queue.append([method, path, body, done, 0])
 	_pump()
 
 func _pump() -> void:
 	if _busy or _queue.is_empty():
 		return
 	_busy = true
-	var job: Array = _queue.pop_front()
+	_run(_queue.pop_front())
+
+## Runs one job. A transient failure retries the same job before anything
+## queued behind it, so dependent milestones never go out of order.
+func _run(job: Array) -> void:
 	request_sender.call(job[0], job[1], job[2], func(code: int, body: Variant) -> void:
+		var transient := code == 0 or code >= 500
+		job[4] = int(job[4]) + 1
+		if transient and int(job[4]) < MAX_ATTEMPTS and is_inside_tree():
+			get_tree().create_timer(retry_base_seconds * pow(2.0, float(job[4]) - 1.0)).timeout.connect(func() -> void: _run(job))
+			return
 		(job[3] as Callable).call(code, body)
 		_busy = false
 		_pump())

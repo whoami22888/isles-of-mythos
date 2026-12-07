@@ -44,6 +44,12 @@ export const CHAPTER_STEPS: Record<string, { after: string[]; via: "client" | "c
 
 /** The sea battle cannot be "won" faster than this after reaching the reef. */
 export const MIN_BATTLE_SECONDS = 20;
+/**
+ * The battle runs on the client, so the server cannot yet prove a victory.
+ * Until it can (server-simulated broadsides), the live privateer milestone
+ * pays only its normal step XP: no gold, pearls or victory bonus.
+ */
+export const LIVE_VICTORY_REWARD_ENABLED = false;
 export const VICTORY_REWARD: PassReward = { gold: 300, pearls: 30 };
 export const VICTORY_PASS_XP = 120;
 export const HAUL = { itemId: WOOD, quantity: 2, cooldownSeconds: 20 };
@@ -67,12 +73,13 @@ export class Survival {
       camp: camp.rows.map((r) => ({ structureId: r.structure_id, x: r.x, z: r.z, yaw: r.yaw })),
       companion: { bonded: companion.rows.length > 0, haulsTotal: companion.rows[0]?.hauls_total ?? 0, nextHaulAt: nextHaulAt.toISOString() },
       raftCost: raftCost(choice),
+      choice: choice ?? null,
     };
   }
 
   /** Client-reported milestones, checked against order (and timing for the battle). */
   async completeStep(userId: string, stepId: string, now = new Date()): Promise<{ stepId: string; replayed: boolean; passXp: number; reward?: PassReward }> {
-    const rule = CHAPTER_STEPS[stepId];
+    const rule = Object.hasOwn(CHAPTER_STEPS, stepId) ? CHAPTER_STEPS[stepId] : undefined;
     if (!rule || rule.via !== "client") throw new StoreError("UNKNOWN_STEP", 400);
     return inTx(this.db, async (tx) => {
       await this.lock(tx, userId);
@@ -89,7 +96,7 @@ export class Survival {
         await tx.query("INSERT INTO survival_companion(user_id) VALUES($1) ON CONFLICT DO NOTHING", [userId]);
       }
       const passXp = await this.record(tx, userId, stepId, now);
-      if (stepId !== "privateer") return { stepId, replayed: false, passXp };
+      if (stepId !== "privateer" || !LIVE_VICTORY_REWARD_ENABLED) return { stepId, replayed: false, passXp };
       await grantRewardInTx(tx, userId, VICTORY_REWARD, "chapter3.victory");
       const bonus = await this.store.addPassXp(userId, "chapter3:victory", VICTORY_PASS_XP, tx);
       return { stepId, replayed: false, passXp: passXp + bonus.added, reward: VICTORY_REWARD };
@@ -98,7 +105,8 @@ export class Survival {
 
   /** Builds a camp structure: spends its recipe from the server inventory. */
   async build(userId: string, structureId: string, x: number, z: number, yaw: number, now = new Date()) {
-    const recipe = CAMP_RECIPES[structureId];
+    // Own properties only: "constructor" / "__proto__" are not recipes.
+    const recipe = Object.hasOwn(CAMP_RECIPES, structureId) ? CAMP_RECIPES[structureId] : undefined;
     if (!recipe) throw new StoreError("UNKNOWN_STRUCTURE", 400);
     return inTx(this.db, async (tx) => {
       await this.lock(tx, userId);
@@ -128,6 +136,8 @@ export class Survival {
   /** The bonded companion's haul: server-timed, doubled by the haul boost. */
   async haul(userId: string, now = new Date()) {
     return inTx(this.db, async (tx) => {
+      // Same lock order as every other mutation: player_profiles first.
+      await this.lock(tx, userId);
       const row = await tx.query<{ last_haul_at: Date | null }>("SELECT last_haul_at FROM survival_companion WHERE user_id=$1 FOR UPDATE", [userId]);
       if (!row.rows[0]) throw new StoreError("NOT_BONDED", 409);
       const last = row.rows[0].last_haul_at;

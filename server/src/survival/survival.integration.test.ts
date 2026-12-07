@@ -4,7 +4,7 @@ import { buildApp } from "../app.js";
 import { createDbPool } from "../db.js";
 import { PlayerStore } from "../player.js";
 import { Storefront } from "../storefront/store.js";
-import { CAMP_RECIPES, FIBRE, HAUL, MIN_BATTLE_SECONDS, STONE, Survival, VICTORY_REWARD, WOOD } from "./survival.js";
+import { CAMP_RECIPES, FIBRE, HAUL, LIVE_VICTORY_REWARD_ENABLED, MIN_BATTLE_SECONDS, STONE, Survival, WOOD } from "./survival.js";
 
 interface RouteBody {
   error?: string;
@@ -13,6 +13,7 @@ interface RouteBody {
   raftCost?: Record<string, number>;
   camp?: { structureId: string }[];
   cost?: Record<string, number>;
+  choice?: string | null;
   [key: string]: unknown;
 }
 
@@ -75,6 +76,10 @@ describe("live survival progress", () => {
       expect(progress.camp?.map((c: { structureId: string }) => c.structureId)).toEqual(["campfire", "lean_to"]);
       expect(progress.steps).toEqual(expect.arrayContaining(["campfire", "lean_to"]));
       expect((await t.call("POST", "/survival/camp/build", { structureId: "palace", x: 0, z: 0 })).status).toBe(400);
+      for (const inherited of ["constructor", "__proto__", "toString"]) {
+        await expect(t.survival.build(t.userId, inherited, 0, 0, 0)).rejects.toThrow("UNKNOWN_STRUCTURE");
+        await expect(t.survival.completeStep(t.userId, inherited)).rejects.toThrow("UNKNOWN_STEP");
+      }
     } finally { await t.close(); }
   });
 
@@ -94,7 +99,7 @@ describe("live survival progress", () => {
     } finally { await t.close(); }
   });
 
-  it("runs Chapter 2-3: raft priced by the choice, sea battle rewards paid once and not too fast", async () => {
+  it("runs Chapter 2-3: raft priced by the choice; the client-run battle pays no live currency and is not too fast", async () => {
     const t = await setup();
     try {
       const at = (s: number) => new Date(Date.UTC(2026, 11, 7, 11) + s * 1000);
@@ -117,12 +122,16 @@ describe("live survival progress", () => {
       await expect(t.survival.completeStep(t.userId, "privateer", at(20 + MIN_BATTLE_SECONDS - 5))).rejects.toThrow("BATTLE_TOO_SHORT");
       const goldBefore = BigInt((await t.db.query<{ gold: string }>("SELECT gold FROM player_profiles WHERE user_id=$1", [t.userId])).rows[0].gold);
       const win = await t.survival.completeStep(t.userId, "privateer", at(20 + MIN_BATTLE_SECONDS + 40));
-      expect(win).toMatchObject({ replayed: false, reward: VICTORY_REWARD });
-      expect(win.passXp).toBeGreaterThanOrEqual(30 + 120);
+      // No server-validated battle yet: only the step's own XP, no currency.
+      expect(LIVE_VICTORY_REWARD_ENABLED).toBe(false);
+      expect(win).toMatchObject({ replayed: false, passXp: 30 });
+      expect(win.reward).toBeUndefined();
       const again = await t.survival.completeStep(t.userId, "privateer", at(200));
       expect(again).toMatchObject({ replayed: true, passXp: 0 });
       const goldAfter = BigInt((await t.db.query<{ gold: string }>("SELECT gold FROM player_profiles WHERE user_id=$1", [t.userId])).rows[0].gold);
-      expect(goldAfter - goldBefore).toBe(BigInt(VICTORY_REWARD.gold!));
+      expect(goldAfter - goldBefore).toBe(0n);
+      const progress = (await t.call("GET", "/survival/progress")).body;
+      expect(progress.choice).toBe("shatter");
       expect((await t.app.inject({ method: "GET", url: "/survival/progress" })).statusCode).toBe(401);
     } finally { await t.close(); }
   });
