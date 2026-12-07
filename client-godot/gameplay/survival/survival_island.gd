@@ -57,6 +57,7 @@ var _quests_panel: QuestsPanel
 var _login_prompted := false
 ## Chapter 3 sailing: 0 ashore, 1 sailing, 2 privateer engaged, 3 won.
 var sail: SailBattle
+var _sail_end_pending := false
 var chapter3 := 0
 # GO auto-path
 var _going := false
@@ -330,16 +331,23 @@ func start_sailing() -> void:
 	sail.finished.connect(_on_sail_finished)
 
 func _on_sail_finished(won: bool) -> void:
-	if not won or chapter3 >= 3:
+	if not won or _sail_end_pending:
+		return
+	# Always sail home, even on a replay that pays nothing.
+	_sail_end_pending = true
+	get_tree().create_timer(7.0).timeout.connect(end_sailing)
+	if chapter3 >= 3:
 		return
 	chapter3 = 3
-	# Free story rewards; live rewards come from the server chapter route.
-	store.add_pass_xp("chapter:privateer", 120)
-	store.grant_local_reward({"gold": 300, "pearls": 30}, "chapter3")
-	hud.toast("Privateer sunk!  +300 gold  ·  +30 pearls  ·  +120 pass XP")
-	get_tree().create_timer(7.0).timeout.connect(end_sailing)
+	# Free story rewards, paid once (persisted). Live rewards come from the server.
+	var xp := store.add_pass_xp("chapter3:victory", 120)
+	if store.grant_local_reward({"gold": 300, "pearls": 30}, "chapter3:victory", true):
+		hud.toast("Privateer sunk!  +300 gold  ·  +30 pearls  ·  +%d pass XP" % xp)
+	else:
+		hud.toast("Privateer sunk!")
 
 func end_sailing() -> void:
+	_sail_end_pending = false
 	if not is_instance_valid(sail):
 		return
 	sail.end()
