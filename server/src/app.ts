@@ -946,7 +946,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     setupToken: options.adminSetupToken === undefined ? config.adminSetupToken : options.adminSetupToken,
     warden,
     onEconomyChanged: (userId) => players.runExclusive(userId, async () => {
-      if (players.get(userId)) { await players.reloadEconomy(userId); pushPlayerState(userId); }
+      if (players.get(userId)) { await players.reloadEconomy(userId); await players.reloadProgress(userId); pushPlayerState(userId); }
     }),
   });
   registerWardenPlayerRoutes(app, warden);
@@ -1175,9 +1175,16 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
           return;
         }
 
-        if (userId && WARDEN_TRANSFER_MESSAGES.has(message.type)) {
+        if (userId) {
+          // Every message re-checks the (15 s cached) status, so a ban also
+          // ends sockets that were opened before it.
           const wardenStatus = await warden.statusOf(userId);
-          if (wardenStatus === "quarantined" || wardenStatus === "banned") {
+          if (wardenStatus === "banned") {
+            send(socket, { type: "error", code: "ACCOUNT_SUSPENDED" });
+            socket.close(1008, "account_suspended");
+            return;
+          }
+          if (wardenStatus === "quarantined" && WARDEN_TRANSFER_MESSAGES.has(message.type)) {
             send(socket, { type: "error", code: "QUARANTINED" });
             return;
           }

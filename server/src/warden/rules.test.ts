@@ -47,7 +47,9 @@ describe("Warden rules", () => {
     expect(rate).toMatchObject({ gold: 100_000, pearls: 500, hours: 2 });
     const pop = { gold: population(30, 2_000, 300), pearls: population(30, 10, 2), xp: population(30, 500, 40) };
     const found = rateFindings(rate, pop);
-    expect(found.find((f) => f.evidence.metric === "gold")?.rule).toBe("GAIN_RATE_CAP");
+    // Gold is transferable (trades, auctions, mail): a daily review flag, never the hard cap.
+    expect(found.find((f) => f.evidence.metric === "gold")).toMatchObject({ rule: "GAIN_RATE_OUTLIER", daily: true, evidence: { transferable: true } });
+    expect(rateFindings({ gold: 0, pearls: 0, xp: LIMITS.xpPerHour + 1, hours: 1 }, pop)[0].rule).toBe("GAIN_RATE_CAP");
     expect(found.find((f) => f.evidence.metric === "pearls")?.rule).toBe("GAIN_RATE_OUTLIER");
     expect(found.find((f) => f.evidence.metric === "xp")).toBeUndefined();
     // Too few players: no statistics, only caps.

@@ -264,7 +264,8 @@ async function openPlayer(id) {
 // ---- Mail & grants ----
 $("mail-form").addEventListener("submit", async (ev) => {
   ev.preventDefault(); const f = formData(ev.target); const msg = $("mail-msg"); const attachments = {};
-  if (Number(f.gold) > 0) attachments.gold = Number(f.gold); if (Number(f.pearls) > 0) attachments.pearls = Number(f.pearls);
+  const whole = (v) => (/^[0-9]{1,12}$/.test(String(v || "")) ? Number.parseInt(v, 10) : 0);
+  if (whole(f.gold) > 0) attachments.gold = whole(f.gold); if (whole(f.pearls) > 0) attachments.pearls = whole(f.pearls);
   if (f.item && Number(f.qty) > 0) attachments.items = { [f.item]: Number(f.qty) }; if (f.cosmetic) attachments.cosmetic = f.cosmetic;
   const body = { subject: f.subject, body: f.body, attachments }; if (f.to) body.to = f.to; if (f.expiresDays) body.expiresDays = Number(f.expiresDays);
   if (!f.to && !confirm("Send to EVERY player?")) return;

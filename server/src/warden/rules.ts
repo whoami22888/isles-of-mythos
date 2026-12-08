@@ -72,7 +72,7 @@ export function score(signals: Signal[], now: Date): number {
   let total = 0;
   for (const s of signals) {
     const ageHours = Math.max(0, (now.getTime() - s.createdAt.getTime()) / 3_600_000);
-    total += s.weight * Math.pow(0.5, ageHours / HALF_LIFE_HOURS);
+    total += s.weight * 0.5 ** (ageHours / HALF_LIFE_HOURS);
   }
   return Math.min(100, Math.round(total * 10) / 10);
 }
@@ -109,7 +109,14 @@ export function gainRates(prev: Snapshot, next: Snapshot, purchasedPearls = 0): 
   };
 }
 
-export interface Finding { rule: RuleId; evidence: Record<string, number | string | boolean>; dedupe?: string }
+/** `daily`: state-like evidence (balances, holdings) counts once per day, not per scan. */
+export interface Finding { rule: RuleId; evidence: Record<string, number | string | boolean>; dedupe?: string; daily?: boolean }
+
+/** Bigint column text to a float for statistics only (never written back to balances). */
+export function toStat(value: string | number | null | undefined): number {
+  const n = typeof value === "number" ? value : Number.parseFloat(String(value ?? "0"));
+  return Number.isFinite(n) ? n : 0;
+}
 
 /** Rate rules for one player against the population's rates. */
 export function rateFindings(rate: { gold: number; pearls: number; xp: number; hours: number }, population: { gold: number[]; pearls: number[]; xp: number[] }): Finding[] {
@@ -117,13 +124,19 @@ export function rateFindings(rate: { gold: number; pearls: number; xp: number; h
   const caps = { gold: LIMITS.goldPerHour, pearls: LIMITS.pearlsPerHour, xp: LIMITS.xpPerHour } as const;
   for (const key of ["gold", "pearls", "xp"] as const) {
     const value = Math.round(rate[key]);
+    // Gold moves between players (trades, auctions, guild bank, mail), so a
+    // gold jump is only a daily review flag, never an automatic escalation.
+    if (key === "gold" && value > caps.gold) {
+      out.push({ rule: "GAIN_RATE_OUTLIER", daily: true, evidence: { metric: key, perHour: value, cap: caps[key], transferable: true, hours: Math.round(rate.hours * 100) / 100 } });
+      continue;
+    }
     if (value > caps[key]) {
       out.push({ rule: "GAIN_RATE_CAP", evidence: { metric: key, perHour: value, cap: caps[key], hours: Math.round(rate.hours * 100) / 100 } });
       continue;
     }
     if (population[key].length >= LIMITS.minPopulation && value > 0) {
       const z = robustZ(population[key], value);
-      if (z > LIMITS.rateZ) out.push({ rule: "GAIN_RATE_OUTLIER", evidence: { metric: key, perHour: value, z: Number.isFinite(z) ? Math.round(z * 10) / 10 : "inf", median: median(population[key]) } });
+      if (z > LIMITS.rateZ) out.push({ rule: "GAIN_RATE_OUTLIER", daily: key === "gold", evidence: { metric: key, perHour: value, z: Number.isFinite(z) ? Math.round(z * 10) / 10 : "inf", median: median(population[key]) } });
     }
   }
   return out;
@@ -132,16 +145,16 @@ export function rateFindings(rate: { gold: number; pearls: number; xp: number; h
 /** Holding rules: absolute caps, then population outliers. */
 export function hoardFindings(holding: { gold: number; items: number; inventory: Record<string, number> }, population: { gold: number[]; items: number[] }): Finding[] {
   const out: Finding[] = [];
-  if (holding.gold > LIMITS.gold) out.push({ rule: "HOARD_CAP", evidence: { metric: "gold", value: holding.gold, cap: LIMITS.gold } });
+  if (holding.gold > LIMITS.gold) out.push({ rule: "HOARD_CAP", daily: true, evidence: { metric: "gold", value: holding.gold, cap: LIMITS.gold } });
   for (const [item, qty] of Object.entries(holding.inventory)) {
-    if (qty > LIMITS.itemQuantity) out.push({ rule: "HOARD_CAP", evidence: { metric: "item", item: item.slice(0, 64), value: qty, cap: LIMITS.itemQuantity } });
+    if (qty > LIMITS.itemQuantity) out.push({ rule: "HOARD_CAP", daily: true, evidence: { metric: "item", item: item.slice(0, 64), value: qty, cap: LIMITS.itemQuantity } });
     if (qty < 0) out.push({ rule: "DUPLICATE_EXPLOIT", evidence: { metric: "negative_item", item: item.slice(0, 64), value: qty } });
   }
   if (out.length === 0 && population.gold.length >= LIMITS.minPopulation) {
     for (const key of ["gold", "items"] as const) {
       const z = robustZ(population[key], holding[key]);
       if (z > LIMITS.holdZ && holding[key] > 10 * Math.max(1, median(population[key]))) {
-        out.push({ rule: "HOARD_OUTLIER", evidence: { metric: key, value: holding[key], z: Number.isFinite(z) ? Math.round(z * 10) / 10 : "inf" } });
+        out.push({ rule: "HOARD_OUTLIER", daily: true, evidence: { metric: key, value: holding[key], z: Number.isFinite(z) ? Math.round(z * 10) / 10 : "inf" } });
       }
     }
   }

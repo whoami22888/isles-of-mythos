@@ -235,6 +235,7 @@ export class Survival {
       `SELECT r.user_id, u.username AS display_name, r.best_seconds, r.stars FROM survival_voyage_records r
        JOIN users u ON u.id=r.user_id
        WHERE r.voyage_id=$1 AND r.week_start=$2 AND NOT r.hidden
+         AND NOT EXISTS (SELECT 1 FROM warden_players w WHERE w.user_id = r.user_id AND w.status IN ('shadow_limited','quarantined','banned'))
        ORDER BY r.best_seconds, r.updated_at LIMIT $3`, [voyageId, week, limit]);
     return { voyageId, week, entries: rows.map((r, i) => ({ rank: i + 1, name: r.display_name ?? "Captain", seconds: Number(r.best_seconds), stars: r.stars })) };
   }

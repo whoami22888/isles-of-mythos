@@ -4,7 +4,7 @@ import { StoreError, inTx, type Tx } from "../storefront/store.js";
 import { log } from "../logger.js";
 import { VOYAGES } from "../survival/survival.js";
 import {
-  RULES, attestationFindings, autoStatus, evidenceFindings, gainRates, hoardFindings, rateFindings, score, voyageFindings,
+  RULES, attestationFindings, autoStatus, evidenceFindings, gainRates, hoardFindings, rateFindings, score, toStat, voyageFindings,
   type Attestation, type Finding, type IntegrityPolicy, type RuleId, type WardenStatus,
 } from "./rules.js";
 
@@ -59,7 +59,7 @@ export class Warden {
     const { verdict, findings } = attestationFindings(a, this.policy);
     await this.db.query(
       "INSERT INTO client_attestations(user_id,build_id,package_name,platform,content_hash,signing_cert_sha256,debugger,verdict,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",
-      [userId, a.buildId, a.packageName, a.platform, a.contentHash ?? null, a.signingCertSha256 ?? null, a.debugger ?? false, verdict, now]);
+      [userId, a.buildId, a.packageName, a.platform, a.contentHash?.toLowerCase() ?? null, a.signingCertSha256 ? a.signingCertSha256.toLowerCase().replace(/:/g, "") : null, a.debugger ?? false, verdict, now]);
     if (findings.length > 0) {
       const day = now.toISOString().slice(0, 10);
       await this.addFindings(userId, findings.map((f) => ({ ...f, dedupe: `${f.rule}:${a.buildId}:${day}` })), now);
@@ -103,7 +103,8 @@ export class Warden {
     if (status !== current) {
       await this.logAction(tx, userId, WARDEN_ACTOR, status === "clear" ? "auto_clear" : `auto_${status}`, top ? RULES[top.rule].note : null, { score: value, from: current }, now);
       await this.applyEffects(tx, userId, status);
-      log("warden_status", { userId, from: current, to: status, score: value });
+      // No player identifier in diagnostic logs; the per-player record is warden_actions.
+      log("warden_status", { from: current, to: status });
     }
     this.forget(userId);
     return { score: value, status };
@@ -131,7 +132,7 @@ export class Warden {
     const rows = players.rows.map((p) => {
       const inventory = (p.inventory ?? {}) as Record<string, number>;
       const items = Object.values(inventory).reduce((s, q) => s + (Number.isFinite(q) ? Math.max(0, q) : 0), 0);
-      return { userId: p.user_id, gold: Number(p.gold), pearls: Number(p.pearls), xp: Number(p.xp), items, inventory };
+      return { userId: p.user_id, gold: toStat(p.gold), pearls: toStat(p.pearls), xp: toStat(p.xp), items, inventory };
     });
     const rates = new Map<string, { gold: number; pearls: number; xp: number; hours: number }>();
     for (const p of rows) {
@@ -144,8 +145,8 @@ export class Warden {
       const bought = await this.db.query<{ pearls: string | null }>(
         "SELECT SUM(pearls_credited) AS pearls FROM google_play_purchases WHERE user_id=$1 AND fulfilled_at > $2 AND fulfilled_at <= $3", [p.userId, last.taken_at, now]);
       const rate = gainRates(
-        { gold: Number(last.gold), pearls: Number(last.pearls), xp: Number(last.xp), items: Number(last.items), takenAt: last.taken_at },
-        { gold: p.gold, pearls: p.pearls, xp: p.xp, items: p.items, takenAt: now }, Number(bought.rows[0]?.pearls ?? 0));
+        { gold: toStat(last.gold), pearls: toStat(last.pearls), xp: toStat(last.xp), items: toStat(last.items), takenAt: last.taken_at },
+        { gold: p.gold, pearls: p.pearls, xp: p.xp, items: p.items, takenAt: now }, toStat(bought.rows[0]?.pearls));
       if (rate) rates.set(p.userId, rate);
     }
     const ratePop = { gold: [...rates.values()].map((r) => r.gold), pearls: [...rates.values()].map((r) => r.pearls), xp: [...rates.values()].map((r) => r.xp) };
@@ -163,13 +164,21 @@ export class Warden {
       counts.set(e.user_id, c);
     }
     const voyageRuns = new Map<string, number[]>();
-    const runs = await this.db.query<{ user_id: string; voyage_id: string; seconds: number }>(
-      "SELECT user_id, voyage_id, seconds FROM survival_voyage_runs WHERE created_at > $1::timestamptz - interval '7 days' AND created_at <= $1 AND ($2::uuid[] IS NULL OR user_id = ANY($2)) ORDER BY created_at", [now, scope]);
+    const lastRun = new Map<string, string>();
+    // Runs after the player's last admin review only, keyed by the newest run:
+    // unchanged history cannot add new signals scan after scan.
+    const runs = await this.db.query<{ id: string; user_id: string; voyage_id: string; seconds: number }>(
+      `SELECT r.id, r.user_id, r.voyage_id, r.seconds FROM survival_voyage_runs r
+       WHERE r.created_at > $1::timestamptz - interval '7 days' AND r.created_at <= $1 AND ($2::uuid[] IS NULL OR r.user_id = ANY($2))
+         AND r.created_at > COALESCE((SELECT max(a.created_at) FROM warden_actions a WHERE a.user_id = r.user_id AND a.action = 'clear'), '-infinity'::timestamptz)
+       ORDER BY r.created_at, r.id`, [now, scope]);
     for (const r of runs.rows) {
       const k = `${r.user_id}|${r.voyage_id}`;
       voyageRuns.set(k, [...(voyageRuns.get(k) ?? []), Number(r.seconds)]);
+      lastRun.set(k, String(r.id));
     }
     const bucket = now.toISOString().slice(0, 13);
+    const day = now.toISOString().slice(0, 10);
     const users = new Set([...rows.map((r) => r.userId), ...counts.keys(), ...[...voyageRuns.keys()].map((k) => k.split("|")[0])]);
     let flagged = 0;
     let total = 0;
@@ -182,9 +191,9 @@ export class Warden {
       findings.push(...evidenceFindings(counts.get(userId) ?? {}));
       for (const [key, list] of voyageRuns) {
         const [uid, voyageId] = key.split("|");
-        if (uid === userId && Object.hasOwn(VOYAGES, voyageId)) findings.push(...voyageFindings(list, VOYAGES[voyageId].minSeconds).map((f) => ({ ...f, evidence: { ...f.evidence, voyageId } })));
+        if (uid === userId && Object.hasOwn(VOYAGES, voyageId)) findings.push(...voyageFindings(list, VOYAGES[voyageId].minSeconds).map((f) => ({ ...f, dedupe: `${f.rule}:${voyageId}:run${lastRun.get(key) ?? ""}`, evidence: { ...f.evidence, voyageId } })));
       }
-      const keyed = findings.map((f) => ({ ...f, dedupe: f.dedupe ?? `${f.rule}:${String(f.evidence.metric ?? f.evidence.voyageId ?? "")}:${String(f.evidence.item ?? "")}:${bucket}` }));
+      const keyed = findings.map((f) => ({ ...f, dedupe: f.dedupe ?? `${f.rule}:${String(f.evidence.metric ?? f.evidence.voyageId ?? "")}:${String(f.evidence.item ?? "")}:${f.daily ? day : bucket}` }));
       if (keyed.length > 0) {
         const r = await this.addFindings(userId, keyed, now);
         total += r.added;
@@ -228,7 +237,9 @@ export class Warden {
       const cur = await tx.query<{ status: WardenStatus }>("SELECT status FROM warden_players WHERE user_id=$1 FOR UPDATE", [userId]);
       const from = cur.rows[0].status;
       const next: WardenStatus = action === "ban" ? "banned" : action === "clear" ? "clear" : action === "shadow" ? "shadow_limited" : action === "quarantine" ? "quarantined" : from;
-      const banUntil = action === "ban" && banHours ? new Date(now.getTime() + banHours * 3_600_000) : null;
+      // Only a ban sets the deadline; actions that keep the status (warn) keep it too.
+      const kept = await tx.query<{ ban_until: Date | null }>("SELECT ban_until FROM warden_players WHERE user_id=$1", [userId]);
+      const banUntil = action === "ban" ? (banHours ? new Date(now.getTime() + banHours * 3_600_000) : null) : next === from ? (kept.rows[0]?.ban_until ?? null) : null;
       await tx.query("UPDATE warden_players SET status=$2, reason=$3, ban_until=$4, score=CASE WHEN $5 THEN 0 ELSE score END, updated_at=$6 WHERE user_id=$1",
         [userId, next, reason.slice(0, 200), banUntil, action === "clear", now]);
       await this.logAction(tx, userId, adminId, action, reason, { from, to: next, banHours: banHours ?? null }, now);

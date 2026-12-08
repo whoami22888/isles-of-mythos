@@ -381,6 +381,16 @@ export class PlayerStore {
     return state;
   }
 
+  /** XP and level from the database (after an admin edit), for an online player. */
+  async reloadProgress(userId: string): Promise<void> {
+    const result = await this.db.query<{ xp: string; level: number }>("SELECT xp, level FROM player_profiles WHERE user_id=$1", [userId]);
+    const state = this.active.get(userId);
+    const row = result.rows[0];
+    if (!state || !row) return;
+    state.xp = Number.parseInt(row.xp, 10);
+    state.level = row.level;
+  }
+
   async authorizeAttack(userId: string, cooldownMs: number, ammoType?: string): Promise<PlayerState> {
     return this.runExclusive(userId, async () => {
       const state = this.active.get(userId);
