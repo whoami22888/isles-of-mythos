@@ -77,8 +77,8 @@ export const TIMED_STEPS: Record<string, { since: string; seconds: number; error
  * server re-derives the stars from the time, enforces a floor and keeps the
  * runs for the Warden; it never pays currency for a time.
  */
-export const VOYAGES: Record<string, { afterStep: string; minSeconds: number; starTimes: [number, number]; threeStarCosmetic: string }> = {
-  gull_rock: { afterStep: "castaways", minSeconds: 45, starTimes: [90, 150], threeStarCosmetic: "sail.gullrock_gold" },
+export const VOYAGES: Record<string, { afterStep: string; startAfter: string; minSeconds: number; starTimes: [number, number]; threeStarCosmetic: string }> = {
+  gull_rock: { afterStep: "castaways", startAfter: "dock", minSeconds: 45, starTimes: [90, 150], threeStarCosmetic: "sail.gullrock_gold" },
 };
 
 /** A started run must be finished within this many seconds. */
@@ -215,7 +215,9 @@ export class Survival {
     if (!voyage) throw new StoreError("UNKNOWN_VOYAGE", 400);
     return inTx(this.db, async (tx) => {
       await this.lock(tx, userId);
-      this.requireAfter(await this.doneSteps(tx, userId), [voyage.afterStep]);
+      // The first voyage starts before the castaways are aboard (that step is
+      // earned during it), so casting off only needs the dock.
+      this.requireAfter(await this.doneSteps(tx, userId), [voyage.startAfter]);
       const recent = await tx.query<{ n: string }>(
         "SELECT count(*) AS n FROM survival_voyage_starts WHERE user_id=$1 AND started_at > $2::timestamptz - interval '1 hour'", [userId, now]);
       if (Number(recent.rows[0]?.n ?? 0) >= VOYAGE_STARTS_PER_HOUR) throw new StoreError("RATE_LIMITED", 429);

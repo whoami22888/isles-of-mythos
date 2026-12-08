@@ -185,6 +185,11 @@ describe("live survival progress", () => {
       expect(weekStart(now)).toBe("2026-12-07");
       expect([voyageStars("gull_rock", 60), voyageStars("gull_rock", 120), voyageStars("gull_rock", 200)]).toEqual([3, 2, 1]);
       await expect(t.survival.startVoyage(t.userId, "gull_rock", now)).rejects.toThrow("STEP_OUT_OF_ORDER");
+      // First voyage: casting off needs only the dock; the result needs the castaways.
+      await t.db.query("INSERT INTO survival_chapter_steps(user_id,step_id,completed_at) VALUES($1,'dock',$2)", [t.userId, now]);
+      const early = (await t.survival.startVoyage(t.userId, "gull_rock", now)).runId;
+      await expect(t.survival.recordVoyage(t.userId, "gull_rock", 80, early, new Date(now.getTime() + 200_000))).rejects.toThrow("STEP_OUT_OF_ORDER");
+      await u.db.query("INSERT INTO survival_chapter_steps(user_id,step_id,completed_at) VALUES($1,'dock',$2)", [u.userId, now]);
       for (const p of [t, u]) {
         await p.db.query("INSERT INTO survival_chapter_steps(user_id,step_id,completed_at) VALUES($1,'castaways',$2)", [p.userId, now]);
       }
