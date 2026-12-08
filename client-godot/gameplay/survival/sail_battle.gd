@@ -5,9 +5,14 @@ extends Node3D
 ## more sail, back = reef in), fire PORT / STARBOARD when the enemy is abeam.
 ## Cannon balls are simulated (gravity, spread) and only hit when they really
 ## reach the hull. Losing never costs anything: Silas limps clear, try again.
+##
+## Chapter 4 "Gull Rock" reuses it: mission = "gull_rock" swaps the reef run
+## for a timed rescue of three castaways (ease off the sail beside each raft),
+## then a tougher UTC brig guards the rock.
 
 signal stage_changed(stage: int)
 signal finished(won: bool)
+signal rescued_one(count: int)
 
 enum Stage {REEF, FIGHT, WON}
 
@@ -48,11 +53,29 @@ const HALF_LENGTH := 6.6
 const HALF_BEAM := 2.4
 const ARC_DEGREES := 42.0
 const MAX_RANGE := 72.0
+## Chapter 4 rescue: castaway rafts (bay-local), pick-up radius and speed.
+const CASTAWAYS := [Vector3(70.0, 0.0, -40.0), Vector3(96.0, 0.0, -88.0), Vector3(30.0, 0.0, -104.0)]
+const CASTAWAY_ROLES := ["crew_gunner", "crew_hand", "crew_bosun"]
+const PICKUP_RADIUS := 9.0
+const PICKUP_SPEED := 3.2
+## Rescue stars by time (seconds): under 90 = 3, under 150 = 2, else 1.
+const STAR_TIMES := [90.0, 150.0]
+const GULL_HULL := 130.0
+const GULL_RELOAD := 4.0
 
 var island: Node3D
 var bay: Node3D
 var hud: SurvivalHud
 var sail_tint := Color.WHITE
+## "blockade" (Chapter 3) or "gull_rock" (Chapter 4 rescue + brig).
+var mission := "blockade"
+## Gunner perk (Chapter 4 choice "wren"): reload time multiplier.
+var reload_scale := 1.0
+var enemy_max_hull := HULL
+var enemy_reload_time := ENEMY_RELOAD
+var rescued := 0
+var rescue_seconds := 0.0
+var _castaways: Array[Node3D] = []
 var _resets := 0
 var stage := Stage.REEF
 var hull := HULL
@@ -105,6 +128,11 @@ func _ready() -> void:
 	_buoy = (load(BUOY) as PackedScene).instantiate()
 	_buoy.scale = Vector3.ONE * 2.2
 	add_child(_buoy)
+	if mission == "gull_rock":
+		enemy_max_hull = GULL_HULL
+		enemy_reload_time = GULL_RELOAD
+		for i in CASTAWAYS.size():
+			_castaways.append(_make_castaway(i))
 	camera = Camera3D.new()
 	camera.fov = 62.0
 	camera.far = 900.0
@@ -125,7 +153,7 @@ func _ready() -> void:
 func reset() -> void:
 	_resets += 1
 	hull = HULL
-	enemy_hull = HULL
+	enemy_hull = enemy_max_hull
 	speed = 2.0
 	enemy_speed = 3.0
 	_sinking = false
@@ -135,8 +163,10 @@ func reset() -> void:
 	_place(player_ship, START, START_YAW)
 	_place(enemy, ENEMY_START, PI * 0.75)
 	_buoy.global_position = _world(REEF) + Vector3(0, _water_y - 0.3, 0)
-	_buoy.visible = stage == Stage.REEF
+	_buoy.visible = stage == Stage.REEF and mission == "blockade"
 	enemy.visible = stage != Stage.REEF
+	for i in _castaways.size():
+		_castaways[i].global_position = _world(CASTAWAYS[i]) + Vector3(0, _water_y, 0)
 	reload = {"port": 0.0, "starboard": 0.0}
 	enemy_reload = {"port": 2.5, "starboard": 2.5}
 	_update_camera(1.0, true)
@@ -164,7 +194,7 @@ func right_of(ship: Node3D) -> Vector3:
 func fire(side: String) -> bool:
 	if stage != Stage.FIGHT or reload[side] > 0.0 or _sinking:
 		return false
-	reload[side] = RELOAD
+	reload[side] = reload_time()
 	shots_fired += 1
 	_broadside(player_ship, enemy, side, true)
 	return true
@@ -197,7 +227,9 @@ func _process(delta: float) -> void:
 	for side in reload:
 		reload[side] = maxf(reload[side] - delta, 0.0)
 	_sail_player(delta)
-	if stage == Stage.REEF:
+	if stage == Stage.REEF and mission == "gull_rock":
+		_update_rescue(delta)
+	elif stage == Stage.REEF:
 		var d := player_ship.global_position - _buoy.global_position
 		d.y = 0.0
 		if d.length() < 14.0:
@@ -207,6 +239,9 @@ func _process(delta: float) -> void:
 	_update_balls(delta)
 	_bob(player_ship, _steer)
 	_bob(enemy, 0.0)
+	for i in _castaways.size():
+		if _castaways[i].visible:
+			_castaways[i].rotation.z = sin(_clock * 1.3 + i) * 0.06
 	_update_camera(delta, false)
 
 func _sail_player(delta: float) -> void:
@@ -251,7 +286,7 @@ func _sail_enemy(delta: float) -> void:
 	for side in enemy_reload:
 		enemy_reload[side] = maxf(enemy_reload[side] - delta, 0.0)
 		if enemy_reload[side] <= 0.0 and in_arc(side, enemy, player_ship) and dist < 60.0:
-			enemy_reload[side] = ENEMY_RELOAD
+			enemy_reload[side] = enemy_reload_time
 			_broadside(enemy, player_ship, side, false)
 
 func _broadside(from: Node3D, to: Node3D, side: String, by_player: bool) -> void:
@@ -353,7 +388,9 @@ func _sink_enemy() -> void:
 	var tween := create_tween().set_parallel(true)
 	tween.tween_property(enemy, "rotation:z", 0.55, 5.0).set_trans(Tween.TRANS_SINE)
 	tween.tween_property(enemy, "global_position:y", _water_y - 9.0, 7.0).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	if hud:
+	if hud and mission == "gull_rock":
+		hud.subtitle("WREN: The brig's going down! Gull Rock is clear.\nSILAS: Home, all of you. There's a fire waiting.", 6.0)
+	elif hud:
 		hud.subtitle("SILAS: She's striking her colours! Ha!\nSILAS: The open sea is ours, captain.", 6.0)
 	get_tree().create_timer(3.0).timeout.connect(func() -> void:
 		_set_stage(Stage.WON)
@@ -363,8 +400,12 @@ func _set_stage(value: Stage) -> void:
 	if stage == value:
 		return
 	stage = value
-	_buoy.visible = value == Stage.REEF
-	if value == Stage.FIGHT:
+	_buoy.visible = value == Stage.REEF and mission == "blockade"
+	if value == Stage.FIGHT and mission == "gull_rock":
+		enemy.visible = true
+		if hud:
+			hud.subtitle("SILAS: A UTC brig off Gull Rock, and she's angry.\nSILAS: Guns out, captain. Bring her abeam!", 5.0)
+	elif value == Stage.FIGHT:
 		enemy.visible = true
 		if hud:
 			hud.subtitle("SILAS: Privateer off the bow! Bring her abeam\nSILAS: and give her a broadside.", 5.0)
@@ -409,6 +450,73 @@ func _man_deck(ship: Node3D, roles: Array) -> void:
 		sailor.position = DECK_SPOTS[i]
 		sailor.rotation.y = PI * 0.5 if DECK_SPOTS[i].z > 0.0 else -PI * 0.5
 		IslesArtDirection.apply(sailor, -IslesArtDirection.sun_rays())
+
+func reload_time() -> float:
+	return RELOAD * reload_scale
+
+## Stars for the rescue time (0 until all castaways are aboard).
+func stars() -> int:
+	if rescued < CASTAWAYS.size():
+		return 0
+	if rescue_seconds < STAR_TIMES[0]:
+		return 3
+	return 2 if rescue_seconds < STAR_TIMES[1] else 1
+
+func _update_rescue(delta: float) -> void:
+	rescue_seconds += delta
+	var near := false
+	for raft in _castaways:
+		if not raft.visible:
+			continue
+		var d := raft.global_position - player_ship.global_position
+		d.y = 0.0
+		if d.length() < PICKUP_RADIUS:
+			near = true
+			if speed < PICKUP_SPEED:
+				_pick_up(raft)
+	if hud:
+		hud.prompt = "Ease off the sail (stick back) to haul them aboard" if near and stage == Stage.REEF else ""
+
+func _pick_up(raft: Node3D) -> void:
+	raft.visible = false
+	rescued += 1
+	_play(AUDIO_CHEER, -8.0, 1.1)
+	_burst(raft.global_position + Vector3(0, 0.5, 0), Color(0.85, 0.92, 1.0, 0.8), 14, 2.5, 0.8)
+	rescued_one.emit(rescued)
+	if hud:
+		hud.prompt = ""
+		hud.toast("Castaway aboard!  %d/%d" % [rescued, CASTAWAYS.size()])
+	if rescued >= CASTAWAYS.size():
+		_set_stage(Stage.FIGHT)
+
+## A castaway on a driftwood raft, waving.
+func _make_castaway(index: int) -> Node3D:
+	var raft := Node3D.new()
+	raft.name = "Castaway%d" % index
+	add_child(raft)
+	var logs: PackedScene = load("res://assets/rebuild/kenney_survival/tree-log.glb")
+	for j in 4:
+		var log: Node3D = logs.instantiate()
+		raft.add_child(log)
+		log.scale = Vector3.ONE * 1.6
+		log.rotation.y = PI * 0.5
+		log.position = Vector3(0, 0.05, (j - 1.5) * 0.5)
+	# A scrap of sail on an oar: the castaways' distress flag (no glow).
+	var flag: Node3D = (load(BUOY) as PackedScene).instantiate()
+	raft.add_child(flag)
+	flag.scale = Vector3.ONE * 1.3
+	flag.position = Vector3(0.6, 0.1, -0.6)
+	IslesArtDirection.apply(raft, -IslesArtDirection.sun_rays())
+	var sailor := IslesPirateCast.spawn(CASTAWAY_ROLES[index % CASTAWAY_ROLES.size()], 1.75)
+	if sailor:
+		raft.add_child(sailor)
+		sailor.position = Vector3(0, 0.35, 0)
+		IslesArtDirection.apply(sailor, -IslesArtDirection.sun_rays())
+		var anim := IslesPirateCast.find_player(sailor)
+		if anim and anim.has_animation("Wave"):
+			anim.get_animation("Wave").loop_mode = Animation.LOOP_LINEAR
+			anim.play("Wave")
+	return raft
 
 static var _double_shader: Shader
 
@@ -573,7 +681,9 @@ class SailHud extends Control:
 		var view := get_viewport_rect().size
 		if battle.stage != SailBattle.Stage.REEF:
 			_bar(Vector2(view.x * 0.5 - 330, 22), "SILAS'S CUTTER", battle.hull / SailBattle.HULL, Color("#7fd1ff"))
-			_bar(Vector2(view.x * 0.5 + 20, 22), "UTC PRIVATEER", battle.enemy_hull / SailBattle.HULL, Color("#e05a5a"))
+			_bar(Vector2(view.x * 0.5 + 20, 22), "UTC BRIG" if battle.mission == "gull_rock" else "UTC PRIVATEER", battle.enemy_hull / battle.enemy_max_hull, Color("#e05a5a"))
+		elif battle.mission == "gull_rock":
+			_bar(Vector2(view.x * 0.5 - 155, 22), "CASTAWAYS %d/%d   %ds" % [battle.rescued, SailBattle.CASTAWAYS.size(), int(battle.rescue_seconds)], float(battle.rescued) / SailBattle.CASTAWAYS.size(), Color("#ffd166"))
 		var sail_pct := int(round(battle.speed / SailBattle.MAX_SPEED * 100.0))
 		_text("SAIL %d%%  ·  stick: up = more sail, sides = helm" % sail_pct, Vector2(24, view.y - 22), 15, Color(1, 0.92, 0.78, 0.85))
 		if battle.stage != SailBattle.Stage.FIGHT:
@@ -586,7 +696,7 @@ class SailHud extends Control:
 			draw_circle(c, radius, Color(0.55, 0.3, 0.1, 0.85) if ready and bears else Color(0.08, 0.06, 0.04, 0.66))
 			draw_arc(c, radius, 0, TAU, 56, Color("#ffd166") if bears else Color(1, 0.9, 0.7, 0.45), 3.0)
 			if not ready:
-				var t: float = 1.0 - battle.reload[side] / SailBattle.RELOAD
+				var t: float = 1.0 - battle.reload[side] / battle.reload_time()
 				draw_arc(c, radius - 8, -PI * 0.5, -PI * 0.5 + TAU * t, 48, Color(1, 0.85, 0.5, 0.9), 8.0)
 			_centred("PORT" if side == "port" else "STARBOARD", c + Vector2(0, -6), 19 if side == "port" else 17, Color.WHITE if ready else Color(1, 1, 1, 0.5))
 			_centred("in range" if bears else ("reloading" if not ready else "bring abeam"), c + Vector2(0, 18), 12, Color(1, 0.9, 0.75, 0.9))

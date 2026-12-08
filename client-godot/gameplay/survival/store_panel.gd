@@ -103,25 +103,36 @@ func _build_tab(id: String) -> void:
 # --- Shop ------------------------------------------------------------------
 
 func _build_shop() -> void:
-	var starter := store.product("iom_starter_pack")
-	if not starter.is_empty() and not store.one_time.has("iom_starter_pack"):
-		var card := _card(Color(0.32, 0.17, 0.08), GOLD)
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 18)
-		card.add_child(row)
-		var text := VBoxContainer.new()
-		text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		text.add_child(_label("ONE-TIME OFFER", 14, GOLD))
-		text.add_child(_label(str(starter["name"]), 30, INK))
-		var items: Array = ["%d pearls" % int(starter["pearls"]), "%d gold" % int(starter.get("gold", 0))]
-		for id in starter["cosmetics"]:
-			items.append(str(store.cosmetic(id).get("name", id)))
-		text.add_child(_label("  ·  ".join(items), 18, INK.darkened(0.1)))
-		row.add_child(text)
-		for id in starter["cosmetics"]:
-			row.add_child(_swatch(store.cosmetic(id), 64))
-		row.add_child(_buy_button(store.price_label("iom_starter_pack"), func() -> void: store.buy_product("iom_starter_pack"), store.can_buy_real_money()))
-		_body.add_child(card)
+	# Every one-time bundle the player does not own yet (starter pack first).
+	for offer in store.products():
+		if offer["kind"] != "one_time" or offer.get("premiumPass", false) or store.one_time.has(str(offer["productId"])):
+			continue
+		_body.add_child(_offer_card(offer))
+	_build_shop_rest()
+
+func _offer_card(offer: Dictionary) -> Control:
+	var product_id := str(offer["productId"])
+	var card := _card(Color(0.32, 0.17, 0.08), GOLD)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 18)
+	card.add_child(row)
+	var text := VBoxContainer.new()
+	text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	text.add_child(_label("ONE-TIME OFFER", 14, GOLD))
+	text.add_child(_label(str(offer["name"]), 30, INK))
+	var items: Array = ["%d pearls" % int(offer.get("pearls", 0))]
+	if int(offer.get("gold", 0)) > 0:
+		items.append("%d gold" % int(offer["gold"]))
+	for id in offer.get("cosmetics", []):
+		items.append(str(store.cosmetic(id).get("name", id)))
+	text.add_child(_label("  ·  ".join(items), 18, INK.darkened(0.1)))
+	row.add_child(text)
+	for id in offer.get("cosmetics", []):
+		row.add_child(_swatch(store.cosmetic(id), 64))
+	row.add_child(_buy_button(store.price_label(product_id), func() -> void: store.buy_product(product_id), store.can_buy_real_money()))
+	return card
+
+func _build_shop_rest() -> void:
 	_body.add_child(_section("PEARLS"))
 	var packs := HBoxContainer.new()
 	packs.add_theme_constant_override("separation", 12)

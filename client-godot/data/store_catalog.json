@@ -37,6 +37,17 @@
    "gold": 500
   },
   {
+   "productId": "iom_scattered_crew_bundle",
+   "name": "Scattered Crew Bundle",
+   "kind": "one_time",
+   "audListPrice": "7.99",
+   "pearls": 250,
+   "cosmetics": [
+    "outfit.wake_bosun",
+    "sail.wake_tattered"
+   ]
+  },
+  {
    "productId": "iom_pass_s1_premium",
    "name": "Isles Pass: Season 1 Premium",
    "kind": "one_time",
@@ -89,6 +100,18 @@
     0.2,
     0.7,
     0.66
+   ],
+   "exclusive": "pass_premium"
+  },
+  {
+   "id": "outfit.wake_bosun",
+   "slot": "outfit",
+   "name": "Wake Bosun's Coat",
+   "pearls": 0,
+   "tint": [
+    0.2,
+    0.3,
+    0.42
    ],
    "exclusive": "pass_premium"
   },
@@ -148,6 +171,30 @@
     0.2
    ],
    "exclusive": "pass_free"
+  },
+  {
+   "id": "sail.gullrock_gold",
+   "slot": "sail",
+   "name": "Gull Rock Gold",
+   "pearls": 0,
+   "tint": [
+    0.95,
+    0.78,
+    0.3
+   ],
+   "exclusive": "voyage_three_star"
+  },
+  {
+   "id": "sail.wake_tattered",
+   "slot": "sail",
+   "name": "Mythos Wake Sails",
+   "pearls": 0,
+   "tint": [
+    0.62,
+    0.66,
+    0.72
+   ],
+   "exclusive": "crew_bundle"
   },
   {
    "id": "sail.tidewatch",
@@ -327,7 +374,7 @@
      "gold": 160
     },
     "premium": {
-     "pearls": 60
+     "cosmetic": "outfit.wake_bosun"
     }
    },
    {

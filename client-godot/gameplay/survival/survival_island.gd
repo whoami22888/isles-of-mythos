@@ -62,6 +62,10 @@ var survival_live: SurvivalLive
 var live_request_sender: Callable
 var _sail_end_pending := false
 var chapter3 := 0
+## Chapter 4: The Scattered Crew (bottle, choice, dock, Gull Rock, muster, tower).
+var crew: ScatteredCrew
+## Where the Chapter 4 cliffhanger fleet sits (bay-local, far offshore north).
+const FLEET_LOCAL := Vector3(24.0, -1.0, -90.0)
 # GO auto-path
 var _going := false
 var _go_check_pos := Vector3.ZERO
@@ -183,12 +187,16 @@ func _ready() -> void:
 	objectives.silas = silas_camp
 	add_child(objectives)
 	_build_crystal_choice()
+	_build_scattered_crew()
 	objectives.sail_progress = func() -> int: return chapter3
 	silas_camp.sail_requested.connect(start_sailing)
 	objectives.completed.connect(func(id: String) -> void:
 		if survival_live:
-			survival_live.complete_step(id, crystal.value if crystal else "")
+			var picked := (crew.choice if crew else "") if id == "rescue_first" else (crystal.value if crystal else "")
+			survival_live.complete_step(id, picked)
 		store.add_pass_xp("chapter:" + id, int(store.catalog.get("pass", {}).get("xp", {}).get("chapterStep", 30)))
+		if id == "watchtower" and crew and camp.placed.has("watchtower"):
+			crew.play_cliffhanger(camp.placed["watchtower"], _height_local(FLEET_LOCAL) * Vector3(1, 0, 1) + Vector3(0, bay.water_level(), 0))
 		if id == "lean_to":
 			silas_camp.reveal()
 			# End of Chapter 1: a natural moment to show the daily chest.
@@ -293,8 +301,48 @@ func _build_crystal_choice() -> void:
 	if not saved.is_empty():
 		crystal.choose(saved, false)
 
+## Chapter 4 controller: bottle on the beach, outpost gating, voyage, crew.
+func _build_scattered_crew() -> void:
+	crew = ScatteredCrew.new()
+	crew.name = "ScatteredCrew"
+	crew.player = player
+	crew.hud = hud
+	crew.camp = camp
+	crew.silas = silas_camp
+	crew.height_at = func(x: float, z: float) -> float: return bay.terrain_height_at(x, z)
+	crew.ready_for_chapter = func() -> bool: return chapter3 >= 3 and not is_instance_valid(sail)
+	add_child(crew)
+	# Washed up on the sand just above the waterline, near the wreck.
+	crew.build(_height_local(_shore_local(WRECK_LOCAL + Vector3(3.0, 0, 3.0), Vector3(0, 0, -1), 0.9)) + Vector3(0, 0.08, 0))
+	crew.best_path = retention.save_path.get_basename() + "_voyage.cfg"
+	crew.load_best()
+	objectives.crew = crew
+	harvest.interactables.append(crew)
+	camp.unlocked = func(id: String) -> bool:
+		match id:
+			"dock": return not crew.choice.is_empty()
+			"watchtower": return crew.is_mustered
+		return false
+	crew.choice_made.connect(func(value: String) -> void:
+		if str(retention.choices.get("rescue_first", "")) != value:
+			retention.record_choice("rescue_first", value))
+	crew.voyage_requested.connect(func() -> void: start_sailing("gull_rock"))
+	crew.offer_requested.connect(func() -> void: open_store("shop"))
+	var saved := str(retention.choices.get("rescue_first", ""))
+	if not saved.is_empty():
+		crew.restore_choice(saved)
+
 ## Live: the server's choice wins over the device's offline save.
 func _on_server_choices(server_choices: Dictionary) -> void:
+	if crew:
+		var first := str(server_choices.get("rescue_first", ""))
+		if not first.is_empty():
+			crew.restore_choice(first)
+		elif not crew.choice.is_empty():
+			crew.choice = ""
+			crew.apply_perks()
+			retention.choices.erase("rescue_first")
+			objectives.rewind_to("rescue_first")
 	if crystal == null:
 		return
 	var server := str(server_choices.get("wreck_crystal", ""))
@@ -321,12 +369,15 @@ func _apply_crystal_choice(value: String) -> void:
 
 # --- Chapter 3: Run the Blockade --------------------------------------------
 
-func start_sailing() -> void:
+func start_sailing(mission := "blockade") -> void:
 	if is_instance_valid(sail):
 		return
 	_stop_go()
 	sail = SailBattle.new()
 	sail.name = "SailBattle"
+	sail.mission = mission
+	if mission == "gull_rock" and crew:
+		sail.reload_scale = crew.reload_scale()
 	sail.island = self
 	sail.bay = bay
 	sail.hud = hud
@@ -341,12 +392,21 @@ func start_sailing() -> void:
 		actor.process_mode = Node.PROCESS_MODE_DISABLED
 	hud.prompt = ""
 	hud.sailing = true
+	sail.finished.connect(_on_sail_finished)
+	if mission == "gull_rock":
+		if survival_live:
+			survival_live.start_voyage("gull_rock")
+		crew.voyage = maxi(crew.voyage, 1)
+		hud.subtitle("SILAS: Three souls on driftwood off Gull Rock.\nSILAS: Ease her in slow beside each one, and be quick about it.", 5.0)
+		sail.rescued_one.connect(func(count: int) -> void:
+			if count >= SailBattle.CASTAWAYS.size():
+				crew.voyage = maxi(crew.voyage, 2))
+		return
 	chapter3 = maxi(chapter3, 1)
 	hud.subtitle("SILAS: My cutter's moored past the reef.\nSILAS: Take the helm, captain. Out past the marker.", 5.0)
 	sail.stage_changed.connect(func(stage: int) -> void:
 		if stage == SailBattle.Stage.FIGHT:
 			chapter3 = maxi(chapter3, 2))
-	sail.finished.connect(_on_sail_finished)
 
 func _on_sail_finished(won: bool) -> void:
 	if not won or _sail_end_pending:
@@ -354,6 +414,9 @@ func _on_sail_finished(won: bool) -> void:
 	# Always sail home, even on a replay that pays nothing.
 	_sail_end_pending = true
 	get_tree().create_timer(7.0).timeout.connect(end_sailing)
+	if sail.mission == "gull_rock":
+		_on_gull_rock_won(sail.rescue_seconds, sail.stars())
+		return
 	if chapter3 >= 3:
 		return
 	chapter3 = 3
@@ -363,6 +426,27 @@ func _on_sail_finished(won: bool) -> void:
 		hud.toast("Privateer sunk!  +300 gold  ·  +30 pearls  ·  +%d pass XP" % xp)
 	else:
 		hud.toast("Privateer sunk!")
+
+## Rescue voyage won: crew home, stars, best time; free rewards paid once offline.
+func _on_gull_rock_won(seconds: float, stars: int) -> void:
+	var first_win := crew.voyage < 3
+	crew.voyage = 3
+	crew.crew_home(silas_camp.global_position)
+	var best := crew.record_run(seconds, stars)
+	if survival_live:
+		survival_live.record_voyage("gull_rock", seconds, stars)
+	var star_text := "★".repeat(stars)
+	if stars >= 3:
+		store.grant_local_reward({"cosmetic": "sail.gullrock_gold"}, "chapter4:three_star", true)
+	if not first_win:
+		hud.toast("Gull Rock %s  %ds%s" % [star_text, int(seconds), "  New best!" if best else ""])
+		return
+	var xp := store.add_pass_xp("chapter4:gull_rock", 40 * maxi(stars, 1))
+	var reward := {"gold": 200, "pearls": 20}
+	if store.grant_local_reward(reward, "chapter4:gull_rock", true):
+		hud.toast("Gull Rock %s  %ds  ·  +200 gold  ·  +20 pearls  ·  +%d pass XP" % [star_text, int(seconds), xp])
+	else:
+		hud.toast("Gull Rock %s  %ds" % [star_text, int(seconds)])
 
 func end_sailing() -> void:
 	_sail_end_pending = false
@@ -739,6 +823,10 @@ func _start_survival_live(base: String) -> void:
 	survival_live.hauled.connect(func(quantity: int) -> void:
 		hud.toast("Tide-Puck hauled %d wood" % quantity))
 	survival_live.rewarded.connect(store.refresh)
+	survival_live.voyage_recorded.connect(func(result: Dictionary) -> void:
+		var best = result.get("best", {})
+		if crew and best is Dictionary:
+			crew.restore_best(float(best.get("seconds", 0.0)), int(best.get("stars", 0))))
 	survival_live.failed.connect(func(code: String) -> void:
 		if code == "INSUFFICIENT_INVENTORY":
 			hud.toast("Not enough supplies yet")
@@ -778,6 +866,110 @@ func _apply_live_progress(progress: Dictionary) -> void:
 		silas_camp.sailed = true
 	elif "reef" in steps:
 		chapter3 = maxi(chapter3, 1)
+	_restore_chapter4(steps)
+
+## Walks from `from` along `dir` (bay-local) to the last dry point, then
+## `inset` metres back from the waterline (negative = out over the water).
+func _shore_local(from: Vector3, dir: Vector3, inset: float) -> Vector3:
+	var water: float = bay.water_level()
+	var p := from
+	for i in 120:
+		var next := p + dir.normalized() * 0.25
+		var w := bay.to_global(next)
+		if bay.terrain_height_at(w.x, w.z) < water + 0.05:
+			break
+		p = next
+	return p - dir.normalized() * inset
+
+## Chapter 4 capture poses: story state is set directly (no server).
+const DOCK_LOCAL := Vector3(5.0, 0.0, 2.0)
+const TOWER_LOCAL := SILAS_LOCAL + Vector3(-5.0, 0.0, -4.0)
+
+func _capture_chapter4(pose: String) -> void:
+	crystal.choose("shatter", false)
+	for plank in companion._planks:
+		plank.visible = false
+	companion.state = TidePuck.State.FOLLOW
+	_wreck_hint_done = true
+	camp.place("campfire", _height_local(Vector3(-0.4, 0, 2.6)), 0.0, false)
+	camp.place("lean_to", _height_local(Vector3(-1.4, 0, 4.4)), PI * 0.1, false)
+	silas_camp.reveal()
+	silas_camp._set_stage(SilasCamp.Stage.DELIVERED)
+	silas_camp._finish_raft()
+	silas_camp.set_process(false)
+	chapter3 = 3
+	if pose == "ch4_bottle":
+		crew._process(0.0)
+		var b_local: Vector3 = bay.to_local(crew.bottle.global_position)
+		_place_facing(b_local + Vector3(1.6, 0, 1.2), crew.bottle.global_position, -0.62, true)
+		hud.subtitle("Something glints in the wash. A bottle, corked and sealed.", 6.0)
+		return
+	if pose == "ch4_choice":
+		_place_facing(WRECK_LOCAL + Vector3(4.6, 0, -1.2), crew.bottle.global_position, -0.3, false)
+		crew.read_bottle(false)
+		crew.open_choice()
+		hud.subtitle("", 0.0)
+		return
+	crew.read_bottle(false)
+	crew.choose("wren", false)
+	var dock_local := _shore_local(DOCK_LOCAL, Vector3(0, 0, -1), -1.2)
+	var dock_at := _height_local(dock_local)
+	dock_at.y = maxf(dock_at.y, bay.water_level() + 0.25)
+	camp.place("dock", dock_at, PI, false)
+	match pose:
+		"ch4_dock":
+			_place_facing(dock_local + Vector3(2.6, 0, 4.4), camp.placed["dock"].global_position, -0.3, false)
+			hud.subtitle("A proper dock. Now the cutter has a home port.", 6.0)
+		"ch4_rescue", "ch4_fight":
+			start_sailing("gull_rock")
+			if pose == "ch4_rescue":
+				# Castaway off the starboard bow, in the chase camera's view.
+				var target := sail._castaways[0]
+				var t_local: Vector3 = sail.bay.to_local(target.global_position)
+				var at := t_local + Vector3(-10.0, 0, 13.0)
+				var d := t_local + Vector3(-10.0, 0, 0) - at
+				sail._place(sail.player_ship, at, atan2(-d.x, -d.z))
+				sail.speed = 4.0
+				sail.rescue_seconds = 41.0
+				sail._update_camera(1.0, true)
+			else:
+				for raft in sail._castaways:
+					sail._pick_up(raft)
+				sail.debug_engage(30.0)
+			hud.subtitle("", 0.0)
+		"ch4_muster", "ch4_roster", "ch4_cliff":
+			crew.voyage = 3
+			crew.crew_home(silas_camp.global_position)
+			for sailor in crew.crew_nodes:
+				look.outline(sailor)
+			var fire := silas_camp.global_position
+			if pose == "ch4_cliff":
+				crew.muster(false)
+				camp.place("watchtower", _height_local(TOWER_LOCAL), 0.4, false)
+				crew.play_cliffhanger(camp.placed["watchtower"], _height_local(FLEET_LOCAL) * Vector3(1, 0, 1) + Vector3(0, bay.water_level(), 0))
+			else:
+				_place_facing(SILAS_LOCAL + Vector3(2.0, 0, -4.4), fire + Vector3(0, 1.0, 2.4), -0.16, false)
+				if pose == "ch4_roster":
+					crew.open_roster()
+					hud.subtitle("", 0.0)
+				else:
+					hud.subtitle("WREN: Captain! We thought the Leviathan had you.\nTOBIAS: Takes more than a sea monster.", 6.0)
+
+## Quiet Chapter 4 restore from server milestones (no dialogue or cutscene).
+func _restore_chapter4(steps: Array) -> void:
+	if crew == null:
+		return
+	if "bottle" in steps:
+		crew.read_bottle(false)
+	if "castaways" in steps:
+		crew.voyage = maxi(crew.voyage, 2)
+	if "gull_rock" in steps:
+		crew.voyage = 3
+		crew.crew_home(silas_camp.global_position)
+	if "muster" in steps:
+		crew.muster(false)
+	if "watchtower" in steps:
+		crew.cliffhanger_seen = true
 
 ## Single-flight access-token renewal for the HTTP clients (POST /auth/refresh;
 ## the refresh token rotates). Callbacks get (ok, access_token).
@@ -1010,6 +1202,8 @@ func capture_pose(pose: String) -> void:
 					sail._sink_enemy()
 			if pose != "sail_reef":
 				hud.subtitle("", 0.0)
+		"ch4_bottle", "ch4_choice", "ch4_dock", "ch4_rescue", "ch4_fight", "ch4_muster", "ch4_roster", "ch4_cliff":
+			_capture_chapter4(pose)
 		"choice":
 			_bond_for_capture()
 			_place_facing(WRECK_LOCAL + Vector3(2.6, 0, -0.2), crystal.global_position, -0.35, false)

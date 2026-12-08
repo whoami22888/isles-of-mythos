@@ -23,6 +23,7 @@ export const LOGIN_REWARDS: readonly PassReward[] = [
 /** Story choices the server records (once each). */
 export const STORY_CHOICES: Record<string, readonly string[]> = {
   wreck_crystal: ["shatter", "keep"],
+  rescue_first: ["wren", "tobias"],
 };
 
 export function utcDay(now = new Date()): string {
