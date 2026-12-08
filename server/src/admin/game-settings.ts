@@ -7,6 +7,9 @@ import { RemoteConfig } from "../config/remote_config.js";
  *  - worldEvents.enabled / spawnIntervalMinutes -> world-events.ts spawn loop
  *  - ai.creatureAggroMultiplier / creatureAttackMultiplier -> combat.ts createCombatTarget
  *  - ai.invasionAggroMultiplier -> invasion.ts wave aggro_range
+ *  - store.passXpMultiplier      -> storefront/store.ts addPassXp (live pass-XP event)
+ *  - store.adRewardsEnabled      -> storefront/routes.ts /ads/reward + AdMob SSV grant
+ *  - store.featuredOffersEnabled -> storefront/routes.ts /store/catalog lists the one-time bundles
  *  - scenarioDirector.*         -> STORED ONLY: the B-014 scenario director is not wired
  *                                  into live play yet; the panel labels it inactive.
  */
@@ -16,6 +19,7 @@ export interface GameSettings {
   worldEvents: { enabled: boolean; spawnIntervalMinutes: number };
   ai: { creatureAggroMultiplier: number; creatureAttackMultiplier: number; invasionAggroMultiplier: number };
   scenarioDirector: { enabled: boolean; frequencyMultiplier: number };
+  store: { passXpMultiplier: number; adRewardsEnabled: boolean; featuredOffersEnabled: boolean };
 }
 
 export const DEFAULT_GAME_SETTINGS: GameSettings = Object.freeze({
@@ -24,6 +28,7 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = Object.freeze({
   worldEvents: { enabled: true, spawnIntervalMinutes: 10 },
   ai: { creatureAggroMultiplier: 1, creatureAttackMultiplier: 1, invasionAggroMultiplier: 1 },
   scenarioDirector: { enabled: false, frequencyMultiplier: 1 },
+  store: { passXpMultiplier: 1, adRewardsEnabled: true, featuredOffersEnabled: true },
 });
 
 type Rule = { kind: "boolean" } | { kind: "number"; min: number; max: number };
@@ -37,6 +42,7 @@ export const GAME_SETTING_RULES: Record<string, Record<string, Rule>> = {
     invasionAggroMultiplier: { kind: "number", min: 0.25, max: 3 },
   },
   scenarioDirector: { enabled: { kind: "boolean" }, frequencyMultiplier: { kind: "number", min: 0, max: 5 } },
+  store: { passXpMultiplier: { kind: "number", min: 1, max: 3 }, adRewardsEnabled: { kind: "boolean" }, featuredOffersEnabled: { kind: "boolean" } },
 };
 
 function checkValue(path: string, rule: Rule, value: unknown, errors: string[]): void {
@@ -84,7 +90,7 @@ function toSheet(s: GameSettings) {
   return {
     dropRates: { gatherYield: s.economy.gatherYieldMultiplier },
     prices: {},
-    events: { maintenanceMode: s.maintenanceMode, worldEvents: s.worldEvents, ai: s.ai, scenarioDirector: s.scenarioDirector },
+    events: { maintenanceMode: s.maintenanceMode, worldEvents: s.worldEvents, ai: s.ai, scenarioDirector: s.scenarioDirector, store: s.store },
   };
 }
 

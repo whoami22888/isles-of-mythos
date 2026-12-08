@@ -1,8 +1,8 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import argon2 from "argon2";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool } from "pg";
-import { config } from "./config.js";
+import { config, type AdminCredential } from "./config.js";
 
 interface RegisterBody {
   username: string;
@@ -14,6 +14,18 @@ interface LoginBody {
   identifier: string;
   password: string;
 }
+
+interface AdminLoginBody extends LoginBody {
+  /** Issue a rotating device token for password-less sign-in on this device. */
+  rememberDevice?: boolean;
+  deviceLabel?: string;
+  /** Also open a normal player session (the in-game admin mode plays as this account). */
+  withPlayerSession?: boolean;
+}
+
+/** Remembered admin devices stay signed in for 30 days from the last use. */
+export const ADMIN_DEVICE_DAYS = 30;
+export const hashDeviceToken = (token: string): string => createHash("sha256").update(token).digest("hex");
 
 interface UserRow {
   id: string;
@@ -148,8 +160,9 @@ export interface AdminGuard {
 export async function registerAuthRoutes(
   app: FastifyInstance,
   db: Pool,
-  options: { adminUserIds?: ReadonlySet<string>; adminGuard?: AdminGuard } = {},
+  options: { adminUserIds?: ReadonlySet<string>; adminGuard?: AdminGuard; adminCredential?: AdminCredential | null } = {},
 ): Promise<void> {
+  const adminCredential = options.adminCredential === undefined ? config.adminCredential : options.adminCredential;
   const adminUserIds = options.adminUserIds ?? config.adminUserIds;
   // Admin membership is provisioned server-side, bound to immutable user UUIDs.
   // Player registration and client JWT claims NEVER grant administrator status.
@@ -291,7 +304,32 @@ export async function registerAuthRoutes(
   // Administrative login is deliberately separate from player login.
   // The same Argon2 password is verified, but only an operator-provisioned
   // immutable UUID can receive an admin-scoped token.
-  app.post<{ Body: LoginBody }>(
+  const issueDevice = async (adminUserId: string, label: string): Promise<string> => {
+    const token = randomBytes(32).toString("base64url");
+    await db.query(
+      "INSERT INTO admin_devices (admin_user_id, token_hash, label, expires_at) VALUES ($1, $2, $3, CURRENT_TIMESTAMP + make_interval(days => $4))",
+      [adminUserId, hashDeviceToken(token), label.slice(0, 64) || "device", ADMIN_DEVICE_DAYS],
+    );
+    return token;
+  };
+  const adminSession = async (reply: FastifyReply, user: Pick<UserRow, "id" | "username" | "email">, body: { withPlayerSession?: boolean }) => {
+    const accessToken = await signAccessToken(reply, user, "admin");
+    let player: { accessToken: string; refreshToken: string } | undefined;
+    if (body.withPlayerSession) {
+      const refreshToken = await signPlayerRefreshToken(reply, db, user);
+      if (!refreshToken) throw new Error("REFRESH_TOKEN_ISSUE_FAILED");
+      player = { accessToken: await signAccessToken(reply, user), refreshToken };
+    }
+    return { accessToken, role: "admin" as const, user: { id: user.id, username: user.username, email: user.email }, ...(player ? { player } : {}) };
+  };
+
+  // Administrative login is deliberately separate from player login. When the
+  // operator configures IOM_ADMIN_LOGIN + IOM_ADMIN_PASSWORD_HASH, the admin
+  // account signs in ONLY with that separate name and password (its player
+  // password is refused here). Otherwise a DB / env-allowlisted admin uses
+  // their account password. Either way only a server-side admin UUID gets an
+  // admin-scoped token.
+  app.post<{ Body: AdminLoginBody }>(
     "/auth/admin/login",
     {
       config: { rateLimit: { max: 5, timeWindow: "1 minute" } },
@@ -304,6 +342,9 @@ export async function registerAuthRoutes(
           properties: {
             identifier: { type: "string", minLength: 3, maxLength: 254 },
             password: { type: "string", minLength: 1, maxLength: 128 },
+            rememberDevice: { type: "boolean" },
+            deviceLabel: { type: "string", maxLength: 64 },
+            withPlayerSession: { type: "boolean" },
           },
         },
       },
@@ -317,18 +358,61 @@ export async function registerAuthRoutes(
         reply.header("retry-after", String(lockedFor));
         return reply.code(429).send({ error: "ADMIN_LOCKED", message: "Too many failed attempts", retryAfterSeconds: lockedFor });
       }
-      const result = await db.query<UserRow>(
-        "SELECT id, username, email, password_hash FROM users WHERE username = $1 OR email = $1 LIMIT 1",
-        [identifier],
-      );
-      const user = result.rows[0];
-      if (!user || !(await argon2.verify(user.password_hash, request.body.password)) || !(await guard.isAdmin(user.id))) {
+      let user: UserRow | undefined;
+      if (adminCredential && identifier === adminCredential.login) {
+        const ok = await argon2.verify(adminCredential.passwordHash, request.body.password);
+        if (ok) {
+          const r = await db.query<UserRow>("SELECT id, username, email, password_hash FROM users WHERE id = $1", [adminCredential.userId]);
+          user = r.rows[0];
+        }
+      } else {
+        const result = await db.query<UserRow>(
+          "SELECT id, username, email, password_hash FROM users WHERE username = $1 OR email = $1 LIMIT 1",
+          [identifier],
+        );
+        const candidate = result.rows[0];
+        // The configured admin account must use its separate admin credential.
+        if (candidate && candidate.id !== adminCredential?.userId && await argon2.verify(candidate.password_hash, request.body.password)) user = candidate;
+      }
+      if (!user || !(await guard.isAdmin(user.id))) {
         await guard.recordLoginFailure(identifier);
         return invalidCredentials(reply);
       }
       await guard.recordLoginSuccess(identifier, user.id);
-      const accessToken = await signAccessToken(reply, user, "admin");
-      return { accessToken, role: "admin", user: { id: user.id, username: user.username, email: user.email } };
+      const session = await adminSession(reply, user, request.body);
+      const deviceToken = request.body.rememberDevice ? await issueDevice(user.id, request.body.deviceLabel ?? "device") : undefined;
+      return { ...session, ...(deviceToken ? { deviceToken, deviceDays: ADMIN_DEVICE_DAYS } : {}) };
+    },
+  );
+
+  // "Remember this device": sign in with the device token instead of the password.
+  // Tokens are single use (rotated on every sign-in), expire, and can be revoked
+  // from the console; the account must still be an admin.
+  app.post<{ Body: { deviceToken: string; withPlayerSession?: boolean } }>(
+    "/auth/admin/device-login",
+    {
+      config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
+      schema: {
+        tags: ["authentication"],
+        body: {
+          type: "object", additionalProperties: false, required: ["deviceToken"],
+          properties: { deviceToken: { type: "string", minLength: 40, maxLength: 64, pattern: "^[A-Za-z0-9_-]+$" }, withPlayerSession: { type: "boolean" } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const next = randomBytes(32).toString("base64url");
+      const r = await db.query<{ admin_user_id: string }>(
+        `UPDATE admin_devices SET token_hash = $2, last_used_at = CURRENT_TIMESTAMP, expires_at = CURRENT_TIMESTAMP + make_interval(days => $3)
+         WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > CURRENT_TIMESTAMP RETURNING admin_user_id`,
+        [hashDeviceToken(request.body.deviceToken), hashDeviceToken(next), ADMIN_DEVICE_DAYS],
+      );
+      const adminUserId = r.rows[0]?.admin_user_id;
+      if (!adminUserId || !(await guard.isAdmin(adminUserId))) return invalidCredentials(reply);
+      const u = await db.query<UserRow>("SELECT id, username, email, password_hash FROM users WHERE id = $1", [adminUserId]);
+      if (!u.rows[0]) return invalidCredentials(reply);
+      await guard.recordLoginSuccess("device:" + adminUserId, adminUserId);
+      return { ...(await adminSession(reply, u.rows[0], request.body)), deviceToken: next, deviceDays: ADMIN_DEVICE_DAYS };
     },
   );
 
